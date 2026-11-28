@@ -120,13 +120,32 @@ class StationRepository internal constructor(
         return (cache + prefs.discovered).none { stableId(it) == stationId } && detachedStations().any { it.id == stationId }
     }
 
+    /** Whether the user has explicitly customized the All stations order via [moveStation]. */
+    fun hasCustomAllOrder(): Boolean = playlistPrefs.getBoolean(KEY_ALL_ORDER_CUSTOM, false)
+
+    /** Reset All stations back to live M3U source order. */
+    fun resetAllOrder() {
+        playlistPrefs.edit()
+            .remove("all_order")
+            .putBoolean(KEY_ALL_ORDER_CUSTOM, false)
+            .apply()
+        revision.value += 1
+    }
+
     /** Move an item in the independently persisted All or Favorites order. */
     fun moveStation(stationId: String, delta: Int, favorites: Boolean) {
         val key = if (favorites) "favorite_order" else "all_order"
-        val order = readStringList(playlistPrefs.getString(key, ""))
+        val order = if (!favorites && !hasCustomAllOrder()) {
+            all().map { it.id }
+        } else {
+            readStringList(playlistPrefs.getString(key, ""))
+        }
         val moved = PlaylistLibrary.move(order, stationId, delta)
         if (moved != order) {
-            playlistPrefs.edit().putString(key, moved.joinToString("\n")).apply()
+            playlistPrefs.edit().apply {
+                putString(key, moved.joinToString("\n"))
+                if (!favorites) putBoolean(KEY_ALL_ORDER_CUSTOM, true)
+            }.apply()
             revision.value += 1
         }
     }
@@ -446,10 +465,8 @@ class StationRepository internal constructor(
         // everywhere at once: in the phone list, in search, and in the car's browsing tree.
         val hidden = prefs.hidden
         val result = sorted(full)
-        if (readStringList(playlistPrefs.getString("all_order", "")).isEmpty()) {
-            playlistPrefs.edit().putString("all_order", result.map { it.id }.joinToString("\n")).apply()
-        }
-        val visible = StationVisibility.visible(ordered(result, "all_order"), stationExclusions(), all = true)
+        val arranged = if (hasCustomAllOrder()) ordered(result, "all_order") else result
+        val visible = StationVisibility.visible(arranged, stationExclusions(), all = true)
             .filterNot { it.id in hidden }
         return applyListeningOrder(visible)
     }
@@ -558,7 +575,7 @@ class StationRepository internal constructor(
                 // Already represented in the accepted snapshot.
             } else {
                 runCatching {
-                    val body = fetchText(url)
+                    val body = fetchPlaylist(url)
                     currentCoroutineContext().ensureActive()
                     require(!body.contains("#EXT-X-", ignoreCase = true)) { "Expected a station catalog, received HLS" }
                     val stations = M3uParser.parse(body, url)
@@ -673,6 +690,7 @@ class StationRepository internal constructor(
                 allowHttp = net.mspanc.twinsenradio.BuildConfig.DEBUG)
 
         private const val TAG = "StationRepository"
+        private const val KEY_ALL_ORDER_CUSTOM = "all_order_custom"
         private const val REFRESH_MS = 15 * 60 * 1_000L
         const val USER_AGENT = "StreamingRadio/0.3 (Android; Impostor Labs)"
 

@@ -497,7 +497,7 @@ class RadioService : MediaLibraryService() {
                     ).size,
                     null
                 )
-                refreshAutomotiveQueue()
+                refreshAutomotiveQueue(resnapshot = true)
             }
         }
 

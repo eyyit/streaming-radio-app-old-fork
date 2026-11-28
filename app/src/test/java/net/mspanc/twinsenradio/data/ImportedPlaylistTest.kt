@@ -149,4 +149,63 @@ class ImportedPlaylistTest {
             prefs.sortByListeningTime = false
         }
     }
+
+    @Test fun refreshUpdatesAllOrderToMatchUpstreamM3uWhenNotManuallyReordered() = runBlocking {
+        var body = "#EXTM3U\n" +
+            "#EXTINF:-1,NOVA SANTA\nhttps://radio.example/nova-santa\n" +
+            "#EXTINF:-1,Radio Nova\nhttps://radio.example/radio-nova\n" +
+            "#EXTINF:-1,Rap & Hip-Hop\nhttps://radio.example/rap-hip-hop\n"
+        val repo = StationRepository(context) { body }
+        val source = repo.savePlaylist("Streams", "https://radio.example/playlist.m3u")
+        assertEquals(listOf("NOVA SANTA", "Radio Nova", "Rap & Hip-Hop"), repo.all().map { it.name })
+        assertEquals(listOf("NOVA SANTA", "Radio Nova", "Rap & Hip-Hop"), repo.sourceStations(source.id).map { it.name })
+        assertFalse(repo.hasCustomAllOrder())
+
+        // Simulate a legacy install with stale all_order written automatically before custom flag existed.
+        context.getSharedPreferences("playlist_library", android.content.Context.MODE_PRIVATE)
+            .edit().putString("all_order", repo.all().joinToString("\n") { it.id }).commit()
+
+        // Upstream M3U reorders Rap & Hip-Hop to #1, adds a new station, and moves NOVA SANTA down.
+        body = "#EXTM3U\n" +
+            "#EXTINF:-1,Rap & Hip-Hop\nhttps://radio.example/rap-hip-hop\n" +
+            "#EXTINF:-1,Radio Nova\nhttps://radio.example/radio-nova\n" +
+            "#EXTINF:-1,FIP Rock\nhttps://radio.example/fip-rock\n" +
+            "#EXTINF:-1,NOVA SANTA\nhttps://radio.example/nova-santa\n"
+        repo.refreshPlaylists(force = true)
+
+        val expected = listOf("Rap & Hip-Hop", "Radio Nova", "FIP Rock", "NOVA SANTA")
+        assertEquals(expected, repo.sourceStations(source.id).map { it.name })
+        assertEquals(expected, repo.all().map { it.name })
+    }
+
+    @Test fun manualAllReorderPersistsAcrossRefreshAndCanResetToSourceOrder() = runBlocking {
+        var body = "#EXTM3U\n" +
+            "#EXTINF:-1,Alpha\nhttps://radio.example/a\n" +
+            "#EXTINF:-1,Beta\nhttps://radio.example/b\n" +
+            "#EXTINF:-1,Gamma\nhttps://radio.example/c\n"
+        val repo = StationRepository(context) { body }
+        val source = repo.savePlaylist("Streams", "https://radio.example/custom.m3u")
+        val initial = repo.all()
+        assertEquals(listOf("Alpha", "Beta", "Gamma"), initial.map { it.name })
+
+        // User explicitly moves Beta above Alpha.
+        repo.moveStation(initial[1].id, -1, favorites = false)
+        assertTrue(repo.hasCustomAllOrder())
+        assertEquals(listOf("Beta", "Alpha", "Gamma"), repo.all().map { it.name })
+
+        // Upstream reorders Gamma to #1 and adds Delta: custom order is kept, Delta appended.
+        body = "#EXTM3U\n" +
+            "#EXTINF:-1,Gamma\nhttps://radio.example/c\n" +
+            "#EXTINF:-1,Alpha\nhttps://radio.example/a\n" +
+            "#EXTINF:-1,Delta\nhttps://radio.example/d\n" +
+            "#EXTINF:-1,Beta\nhttps://radio.example/b\n"
+        repo.refreshPlaylists(force = true)
+        assertEquals(listOf("Beta", "Alpha", "Gamma", "Delta"), repo.all().map { it.name })
+        assertEquals(listOf("Gamma", "Alpha", "Delta", "Beta"), repo.sourceStations(source.id).map { it.name })
+
+        // Resetting restores live M3U source order.
+        repo.resetAllOrder()
+        assertFalse(repo.hasCustomAllOrder())
+        assertEquals(listOf("Gamma", "Alpha", "Delta", "Beta"), repo.all().map { it.name })
+    }
 }
