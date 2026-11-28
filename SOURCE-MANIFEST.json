@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "project": "Twinsen Radio independent source candidate",
-  "gitHead": "806a6ff62d26172577a65669f37b3631a07603ff",
+  "gitHead": "8cf045e5439a6e45cd75ee4a248c08018720be41",
   "workingTree": "clean",
   "hashAlgorithm": "SHA-256",
   "selfHashExcluded": true,
@@ -322,8 +322,8 @@
     },
     {
       "path": "app/src/main/java/net/mspanc/twinsenradio/data/StationRepository.kt",
-      "size": 33168,
-      "sha256": "181dcca2e7df4c45cbf849158dcf73661c8dd151e33d48564e67465f82894632"
+      "size": 33782,
+      "sha256": "37ec4e5263d9c3d980eed56b380213f1a2329798cc3ae058eded0ee48fcfcb4f"
     },
     {
       "path": "app/src/main/java/net/mspanc/twinsenradio/data/StationText.kt",
@@ -492,8 +492,8 @@
     },
     {
       "path": "app/src/main/java/net/mspanc/twinsenradio/playback/RadioService.kt",
-      "size": 162458,
-      "sha256": "468ef33b7cd7835c48f8028670222a294dd08227f3f76788706f87bc513d000e"
+      "size": 162475,
+      "sha256": "e332b22be9b36cac8773ebfb70a5a2ad3508b79d8a621e31fa588ec1cdd044c4"
     },
     {
       "path": "app/src/main/java/net/mspanc/twinsenradio/playback/ReconnectController.kt",
@@ -1097,8 +1097,8 @@
     },
     {
       "path": "app/src/test/java/net/mspanc/twinsenradio/data/ImportedPlaylistTest.kt",
-      "size": 7456,
-      "sha256": "5cf6228755111b0afea853f3910cdf833791b26a1fcb852a7293843e42b7ce39"
+      "size": 10861,
+      "sha256": "2c0bae2accae4d510a06f77eb433e496ddee6623df0a21f10246d3e527feee2f"
     },
     {
       "path": "app/src/test/java/net/mspanc/twinsenradio/data/LineContentTest.kt",
