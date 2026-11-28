@@ -267,6 +267,24 @@ class PhoneFlowUiTest {
                 assertEquals(1, descendants(root).count { it.tag == "phone_primary_transport" })
                 val image = root.findViewWithTag<ImageView>("phone_locked_a_shuffle")
                 assertNull("Bitmap asset must not be theme-tinted", image.imageTintList)
+                val label = (image.parent as ViewGroup).getChildAt(1) as? TextView
+                if (label != null) assertEquals("Saved order", label.text.toString())
+            }
+        }
+    }
+
+    @Test fun phoneDockPlayModeCaptionReflectsActiveMode() {
+        prefs.mostListenedModeEnabled = true
+        for (mode in listOf(
+            net.mspanc.twinsenradio.data.PlayMode.SAVED_ORDER,
+            net.mspanc.twinsenradio.data.PlayMode.MOST_LISTENED,
+            net.mspanc.twinsenradio.data.PlayMode.SHUFFLE
+        )) {
+            prefs.playMode = mode
+            withActivity(PhoneLibraryActivity::class.java) { _, root ->
+                val image = root.findViewWithTag<ImageView>("phone_locked_a_shuffle")
+                val label = (image.parent as ViewGroup).getChildAt(1) as TextView
+                assertEquals(mode.label, label.text.toString())
             }
         }
     }

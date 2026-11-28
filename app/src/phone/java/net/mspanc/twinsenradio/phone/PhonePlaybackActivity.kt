@@ -76,6 +76,7 @@ abstract class PhonePlaybackActivity : AppCompatActivity() {
     private lateinit var next: ImageButton
     private lateinit var favorite: ImageButton
     private lateinit var shuffle: ImageButton
+    private var shuffleLabel: TextView? = null
     private val artworkCarousels = mutableListOf<PhoneCarouselArtwork>()
     private val recentCovers = LruCache<String, Uri>(6)
     private var previewGestureDirection = 0
@@ -622,8 +623,9 @@ abstract class PhonePlaybackActivity : AppCompatActivity() {
         secondary.addView(action(R.drawable.phone_ic_settings_gear, "Settings") {
             startActivity(Intent(this, PhoneSettingsActivity::class.java))
         }, actionParams())
-        val shuffleAction = action(R.drawable.phone_shuffle_off, "Shuffle stations") { toggleShuffle() }
+        val shuffleAction = action(R.drawable.ic_play_mode_ordered_phone, prefs.playMode.label) { toggleShuffle() }
         shuffle = shuffleAction.getChildAt(0) as ImageButton
+        shuffleLabel = shuffleAction.getChildAt(1) as? TextView
         shuffle.apply {
             tag = "phone_locked_a_shuffle"; imageTintList = null
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -722,9 +724,13 @@ abstract class PhonePlaybackActivity : AppCompatActivity() {
         val nextMode = mode.next(prefs.mostListenedModeEnabled)
         shuffle.setImageResource(when (mode) {
             net.mspanc.twinsenradio.data.PlayMode.SHUFFLE -> R.drawable.phone_shuffle_on
-            net.mspanc.twinsenradio.data.PlayMode.MOST_LISTENED -> R.drawable.ic_play_mode_most_listened_aa
-            net.mspanc.twinsenradio.data.PlayMode.SAVED_ORDER -> R.drawable.phone_shuffle_off
+            net.mspanc.twinsenradio.data.PlayMode.MOST_LISTENED -> R.drawable.ic_play_mode_most_listened_phone
+            net.mspanc.twinsenradio.data.PlayMode.SAVED_ORDER -> R.drawable.ic_play_mode_ordered_phone
         })
+        shuffleLabel?.apply {
+            text = mode.label
+            setTextColor(if (mode == net.mspanc.twinsenradio.data.PlayMode.SAVED_ORDER) PhoneUi.TEXT else theme.accent)
+        }
         shuffle.isSelected = mode != net.mspanc.twinsenradio.data.PlayMode.SAVED_ORDER
         shuffle.isEnabled = c?.isSessionCommandAvailable(SHUFFLE) == true
         shuffle.contentDescription = when {
