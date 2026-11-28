@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "project": "Twinsen Radio independent source candidate",
-  "gitHead": "d237e04e04a671b0b14d9b26f0fbd41abba8b8c6",
+  "gitHead": "af2e101cbb2a8677bb2adc7daf748ca13cab3c25",
   "workingTree": "clean",
   "hashAlgorithm": "SHA-256",
   "selfHashExcluded": true,
@@ -962,8 +962,8 @@
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhonePlaybackActivity.kt",
-      "size": 40407,
-      "sha256": "9769a60740c970e5320ce461730551dc5b848a9ab5006bc96cf401d2db74145f"
+      "size": 40369,
+      "sha256": "8faa532121f561756154950fd92fa88ec7b029aa15897f45ba07671033a3f956"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhonePlayerActivity.kt",
@@ -1027,13 +1027,18 @@
     },
     {
       "path": "app/src/phone/res/drawable/ic_play_mode_most_listened_phone.xml",
-      "size": 374,
-      "sha256": "6af7f92bb7490c52bfdc5770d8e7c5d7035bce1ab90516b1656367f3deee7860"
+      "size": 324,
+      "sha256": "7fe17c2624c01036f19fe3445a4a08686806aa5e240ef548cb148e54b0fe0239"
     },
     {
       "path": "app/src/phone/res/drawable/ic_play_mode_ordered_phone.xml",
       "size": 636,
-      "sha256": "90257a435ad26ed872dac7d90be129a79dcbc227b4c6e5eb99dc9ddc558ebdc0"
+      "sha256": "6adf616f900a8e7f9d32dcf97c24bdc954ebe37e17cfaf4c3e7b7c93d513e382"
+    },
+    {
+      "path": "app/src/phone/res/drawable/ic_play_mode_shuffle_phone.xml",
+      "size": 543,
+      "sha256": "0bb9b9454b5cbcf8f5b718967fb47b8e561c1152128643d6c7dca05e28efb47b"
     },
     {
       "path": "app/src/phone/res/drawable/phone_cast.xml",
@@ -1537,8 +1542,8 @@
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneFlowUiTest.kt",
-      "size": 50603,
-      "sha256": "e101eb9833716c975ab2a69ccf4f4f98708e2d9be4510d6e9f897d9dcd5e289b"
+      "size": 50718,
+      "sha256": "fc0e4e5cefeb436ca025d99664ee7112d7558181b152115ba0b5f2d614a10da0"
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneImportFlowTest.kt",
@@ -1648,7 +1653,7 @@
     {
       "path": "gradle.properties",
       "size": 295,
-      "sha256": "615560a7a9cbae21540437e7994a0de8e6da2f2dda181f323db32f1f83330a12"
+      "sha256": "e72116caeddd9ba2fc644b0e247dc2d5fa2d532255deb6edba2041f0d5eb810d"
     },
     {
       "path": "gradle/wrapper/gradle-wrapper.jar",
