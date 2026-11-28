@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "project": "Twinsen Radio independent source candidate",
-  "gitHead": "8cf045e5439a6e45cd75ee4a248c08018720be41",
+  "gitHead": "d237e04e04a671b0b14d9b26f0fbd41abba8b8c6",
   "workingTree": "clean",
   "hashAlgorithm": "SHA-256",
   "selfHashExcluded": true,
@@ -962,8 +962,8 @@
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhonePlaybackActivity.kt",
-      "size": 40083,
-      "sha256": "65f82fc27d85dc2bc0602f6b2c7fa55e919eec389cc215a681b746c00d81165b"
+      "size": 40407,
+      "sha256": "9769a60740c970e5320ce461730551dc5b848a9ab5006bc96cf401d2db74145f"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhonePlayerActivity.kt",
@@ -1024,6 +1024,16 @@
       "path": "app/src/phone/res/drawable-nodpi/phone_shuffle_on.png",
       "size": 106077,
       "sha256": "b431a22813b224e68bc07b5362f79137fa7c063319a0c406a1cfc192e8a8d032"
+    },
+    {
+      "path": "app/src/phone/res/drawable/ic_play_mode_most_listened_phone.xml",
+      "size": 374,
+      "sha256": "6af7f92bb7490c52bfdc5770d8e7c5d7035bce1ab90516b1656367f3deee7860"
+    },
+    {
+      "path": "app/src/phone/res/drawable/ic_play_mode_ordered_phone.xml",
+      "size": 636,
+      "sha256": "90257a435ad26ed872dac7d90be129a79dcbc227b4c6e5eb99dc9ddc558ebdc0"
     },
     {
       "path": "app/src/phone/res/drawable/phone_cast.xml",
@@ -1527,8 +1537,8 @@
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneFlowUiTest.kt",
-      "size": 49731,
-      "sha256": "c3f52d08e4ec1560ea3980b78c42a6435b8e22787e6d4fc0febbe4ae4295ae2a"
+      "size": 50603,
+      "sha256": "e101eb9833716c975ab2a69ccf4f4f98708e2d9be4510d6e9f897d9dcd5e289b"
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneImportFlowTest.kt",
@@ -1638,7 +1648,7 @@
     {
       "path": "gradle.properties",
       "size": 295,
-      "sha256": "5f8610f223b91e11c5eae7bc14ee125dd4e434e35c0e528f091017b802062e13"
+      "sha256": "615560a7a9cbae21540437e7994a0de8e6da2f2dda181f323db32f1f83330a12"
     },
     {
       "path": "gradle/wrapper/gradle-wrapper.jar",
