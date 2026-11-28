@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "project": "Twinsen Radio independent source candidate",
-  "gitHead": "f78819ca9383b8879c1623c66ee8f6f05429baf7",
+  "gitHead": "806a6ff62d26172577a65669f37b3631a07603ff",
   "workingTree": "clean",
   "hashAlgorithm": "SHA-256",
   "selfHashExcluded": true,
@@ -112,13 +112,13 @@
     },
     {
       "path": "app/src/automotive/java/net/mspanc/twinsenradio/automotive/ImpostorPlayerActivity.kt",
-      "size": 28547,
-      "sha256": "8c426d63b0397375706d6096ba2cb485a1cc669aac57bd934ae6ff9c4d861156"
+      "size": 28902,
+      "sha256": "7d35e77935f63a4d80a74a8060f64e584137890ce70cc3a13786e4068ca40b5c"
     },
     {
       "path": "app/src/automotive/java/net/mspanc/twinsenradio/automotive/RadioManagement.kt",
-      "size": 39214,
-      "sha256": "d6d76194a6aeb881ec20f19ea0d764956234eb2f8aa6f7b54f692b493792dbd5"
+      "size": 41085,
+      "sha256": "a19adee510b01e13b4d751d31916be759a6ba37e3bae0d53ddd8943825eb8b62"
     },
     {
       "path": "app/src/automotive/java/net/mspanc/twinsenradio/automotive/StationImageDialog.kt",
@@ -292,8 +292,8 @@
     },
     {
       "path": "app/src/main/java/net/mspanc/twinsenradio/data/Prefs.kt",
-      "size": 31661,
-      "sha256": "6f8caeaef60f440990a15209060630f2aa0d248312319d61860ea6e2aeda76cc"
+      "size": 35053,
+      "sha256": "a16a9480b21151735ff794d46f3c9746466011569545bcb52a90ecc1e7271825"
     },
     {
       "path": "app/src/main/java/net/mspanc/twinsenradio/data/Presentation.kt",
@@ -307,8 +307,8 @@
     },
     {
       "path": "app/src/main/java/net/mspanc/twinsenradio/data/Sorting.kt",
-      "size": 2710,
-      "sha256": "57b1b968932854d39d4cb8032df1c559344b46c73175045e4b6560b8121d0578"
+      "size": 3989,
+      "sha256": "06ce0129a7ec68563d1082799b5ce4bc719ae299813c58e8cbef43a42b42fac7"
     },
     {
       "path": "app/src/main/java/net/mspanc/twinsenradio/data/Station.kt",
@@ -387,8 +387,8 @@
     },
     {
       "path": "app/src/main/java/net/mspanc/twinsenradio/playback/CollectionQueue.kt",
-      "size": 819,
-      "sha256": "c4da77f8af37c45ba430a75a1e9d993f2a8ee323e4e6a225bbe598631159b067"
+      "size": 1419,
+      "sha256": "0f3a9520ba0200265bc49386c08f0fa44339f76de997e8798fcf884683191590"
     },
     {
       "path": "app/src/main/java/net/mspanc/twinsenradio/playback/ConnectionLog.kt",
@@ -432,13 +432,13 @@
     },
     {
       "path": "app/src/main/java/net/mspanc/twinsenradio/playback/InfiniteLoadErrorHandlingPolicy.kt",
-      "size": 1677,
-      "sha256": "568d6a1ccfbe38a6e89dd21e5a8212cc24a926b7af33e2488cfa79aaf7630495"
+      "size": 1812,
+      "sha256": "8adf465af6bf13995e56079378af71a0f725f5f0d0269ba6c7e6b6631df0b1ca"
     },
     {
       "path": "app/src/main/java/net/mspanc/twinsenradio/playback/KeepCurrentStreamPlayer.kt",
-      "size": 4831,
-      "sha256": "acb31e8b4e0f0f2fbaf34ca02f3505db2d81993caf0feb006347a691dc7e6bd9"
+      "size": 5503,
+      "sha256": "69f877f62f05fd9600093d7593bede1d2ee8cee3a8644c04ca7a2f702850e376"
     },
     {
       "path": "app/src/main/java/net/mspanc/twinsenradio/playback/LoadDiagnostics.kt",
@@ -492,13 +492,13 @@
     },
     {
       "path": "app/src/main/java/net/mspanc/twinsenradio/playback/RadioService.kt",
-      "size": 154964,
-      "sha256": "9ec2bb56d48614b36e7361392ab72e06a08024d86516e68a992e654e4eee8d1c"
+      "size": 162458,
+      "sha256": "468ef33b7cd7835c48f8028670222a294dd08227f3f76788706f87bc513d000e"
     },
     {
       "path": "app/src/main/java/net/mspanc/twinsenradio/playback/ReconnectController.kt",
-      "size": 12816,
-      "sha256": "1f83e1960bfe18dd667d6a7531880d099794bee44f763cc0aeb3e896a9ead1d7"
+      "size": 14672,
+      "sha256": "bc65e1f3fb6c2f8ee9614824f99a22b729ca8cbcd5eabdb49352d7c5602de4e4"
     },
     {
       "path": "app/src/main/java/net/mspanc/twinsenradio/playback/SquareArt.kt",
@@ -721,6 +721,21 @@
       "sha256": "16824b2c88d4502f420104848b5e0ae90436cb5bb54a51c8e7df629221ad2ced"
     },
     {
+      "path": "app/src/main/res/drawable/ic_play_mode_most_listened_aa.xml",
+      "size": 374,
+      "sha256": "62858ef82f77e29ab3b8123aafa0236eefc30e377af2071eb98ba52298fcfdd8"
+    },
+    {
+      "path": "app/src/main/res/drawable/ic_play_mode_ordered_aa.xml",
+      "size": 636,
+      "sha256": "90257a435ad26ed872dac7d90be129a79dcbc227b4c6e5eb99dc9ddc558ebdc0"
+    },
+    {
+      "path": "app/src/main/res/drawable/ic_play_mode_shuffle_aa.xml",
+      "size": 707,
+      "sha256": "881206c6a4181389becfac066b06eff2ca6d4fcbb152b3ec36924a5d2d63392f"
+    },
+    {
       "path": "app/src/main/res/drawable/ic_radio.xml",
       "size": 481,
       "sha256": "cab3f16672d8ffeb222fe95ca421b74e353e571e1b1595252917e7bbcc4a0ee4"
@@ -737,8 +752,8 @@
     },
     {
       "path": "app/src/main/res/drawable/ic_shuffle_on_aa.xml",
-      "size": 543,
-      "sha256": "82e9a8adc00fca62583b9046b1fa9290ea53ab0a2a414d88bc5f104b3704be1b"
+      "size": 707,
+      "sha256": "881206c6a4181389becfac066b06eff2ca6d4fcbb152b3ec36924a5d2d63392f"
     },
     {
       "path": "app/src/main/res/drawable/ic_sort.xml",
@@ -937,8 +952,8 @@
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneLibraryActivity.kt",
-      "size": 21632,
-      "sha256": "d366aef22d91ee3f9418a632d064f31a17ce18e62367c78066112c7b9e4cfd90"
+      "size": 23984,
+      "sha256": "79d696df37f27e1d80b77e9cf48d2da6c235bea3724a6e9d1808ef04f848ce20"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneM3uFile.kt",
@@ -947,8 +962,8 @@
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhonePlaybackActivity.kt",
-      "size": 39701,
-      "sha256": "3efbc1cdbafca45fe93272f00d8e98cd0ff511e6a4d4f13a949f5def3c12701b"
+      "size": 40083,
+      "sha256": "65f82fc27d85dc2bc0602f6b2c7fa55e919eec389cc215a681b746c00d81165b"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhonePlayerActivity.kt",
@@ -972,8 +987,8 @@
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneSettingsActivity.kt",
-      "size": 9208,
-      "sha256": "15631bd1a043a57e8fb3d09b32b950120e525cfab9f90eb9e8255c20c66849b7"
+      "size": 9562,
+      "sha256": "fb55d990f1af0c8dd243de2c87c73e1423eda9a5e4a48b935632f0603cfbf202"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneStationAdapter.kt",
@@ -1057,8 +1072,8 @@
     },
     {
       "path": "app/src/phone/res/values/strings.xml",
-      "size": 1074,
-      "sha256": "d6c82a3513dfcf2b6f59f49ea822df8fad97ed30267194fc034d287575890be9"
+      "size": 1363,
+      "sha256": "d98e8af3dc25d49cbc734f870b203b200055ea4ea044bf84224f18e34977de7c"
     },
     {
       "path": "app/src/phone/res/values/styles.xml",
@@ -1119,6 +1134,11 @@
       "path": "app/src/test/java/net/mspanc/twinsenradio/data/PlaylistUrlCaseTest.kt",
       "size": 747,
       "sha256": "8851596a008cbcee82b26d58263f4bd809977eb6be2a061daec9e586f9aff07e"
+    },
+    {
+      "path": "app/src/test/java/net/mspanc/twinsenradio/data/PlayModeTest.kt",
+      "size": 3447,
+      "sha256": "ce3430906ec3b47eb5428918895f56ddc36dab45ba081ce61fb8242262c6fd52"
     },
     {
       "path": "app/src/test/java/net/mspanc/twinsenradio/data/RadioBrowserArtworkTest.kt",
@@ -1221,6 +1241,11 @@
       "sha256": "d9ff9595ac4bfed5a756e2368befdbba4d739e622bec5c51dba915eac7517c85"
     },
     {
+      "path": "app/src/test/java/net/mspanc/twinsenradio/playback/InfiniteLoadErrorHandlingPolicyTest.kt",
+      "size": 2573,
+      "sha256": "dd45545009d365a8532645c2c89d97e96e131d013f8101f4440c424bf86c1a24"
+    },
+    {
       "path": "app/src/test/java/net/mspanc/twinsenradio/playback/JoinedNamesTest.kt",
       "size": 1196,
       "sha256": "e0483f26b446c088e83e6ce8349259fcbc201678e145c34035c13934d9fe5381"
@@ -1291,9 +1316,14 @@
       "sha256": "4b922f9c94aaf5a3e5a92cf464524b24ebf188b7ad7d56fc1647cc14749834a7"
     },
     {
+      "path": "app/src/test/java/net/mspanc/twinsenradio/playback/ReconnectStationTransitionTest.kt",
+      "size": 3627,
+      "sha256": "c5de07c51703476e50d2c86f9d97a95a524ee481c711f919cd555fa3590fc520"
+    },
+    {
       "path": "app/src/test/java/net/mspanc/twinsenradio/playback/StartupResumptionServiceTest.kt",
-      "size": 38913,
-      "sha256": "351f2df35fc312f8eda8c9104ae5a6d148add4a415ea17c7e3df0c23fa6f0927"
+      "size": 41668,
+      "sha256": "0054f281fea9b9f13014d5484d51317144a9c149a7ae9e820c2ec8efd57bc07e"
     },
     {
       "path": "app/src/test/java/net/mspanc/twinsenradio/playback/StationArtworkPreloadPruneTest.kt",
@@ -1492,13 +1522,13 @@
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneExpandedPlayerTest.kt",
-      "size": 5194,
-      "sha256": "256e4d1d9687cb941ac15ee7c74418789d3960d980a88cbe01b2d3a7e412d649"
+      "size": 5189,
+      "sha256": "2211b006963ee75b3ef017a8fdf6e3e9439611e7fd231eb17746e9b60bbee3fd"
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneFlowUiTest.kt",
-      "size": 49097,
-      "sha256": "4d1f0cf4b0e98e7c27520d717cd86a4da1b962d9cca28ac8b606b45009db91fb"
+      "size": 49731,
+      "sha256": "c3f52d08e4ec1560ea3980b78c42a6435b8e22787e6d4fc0febbe4ae4295ae2a"
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneImportFlowTest.kt",
@@ -1608,7 +1638,7 @@
     {
       "path": "gradle.properties",
       "size": 295,
-      "sha256": "0f055f12eb227f3d4cb13dacfc95d7b6ca4553717e7db40d46749d459363e4ec"
+      "sha256": "5f8610f223b91e11c5eae7bc14ee125dd4e434e35c0e528f091017b802062e13"
     },
     {
       "path": "gradle/wrapper/gradle-wrapper.jar",
@@ -1817,8 +1847,8 @@
     },
     {
       "path": "tools/verify-automotive.test.cjs",
-      "size": 12099,
-      "sha256": "b24f3ee0421d22624cba2c753ebdb66517b0e62fafd1f1eadccf4ce2f723a36f"
+      "size": 12826,
+      "sha256": "d3035de6ec363152a73aac865d20c3851826db67044441aa0daab586d7b6093d"
     },
     {
       "path": "UPSTREAM-README.md",
