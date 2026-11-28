@@ -285,6 +285,8 @@ class PhoneFlowUiTest {
                 val image = root.findViewWithTag<ImageView>("phone_locked_a_shuffle")
                 val label = (image.parent as ViewGroup).getChildAt(1) as TextView
                 assertEquals(mode.label, label.text.toString())
+                assertEquals(PhoneUi.TEXT, label.currentTextColor)
+                assertNull(image.imageTintList)
             }
         }
     }

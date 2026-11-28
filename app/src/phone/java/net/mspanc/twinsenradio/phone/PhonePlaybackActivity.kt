@@ -695,7 +695,6 @@ abstract class PhonePlaybackActivity : AppCompatActivity() {
             if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@addListener
             runCatching { future.get() }.onSuccess {
                 if (it.resultCode != SessionResult.RESULT_SUCCESS) message("Play mode could not be changed.")
-                else message("Play mode: ${prefs.playMode.label}")
                 refreshPlaybackUi()
             }.onFailure { message("Play mode could not be changed.") }
         }, ContextCompat.getMainExecutor(this))
@@ -723,14 +722,15 @@ abstract class PhonePlaybackActivity : AppCompatActivity() {
         val mode = prefs.playMode
         val nextMode = mode.next(prefs.mostListenedModeEnabled)
         shuffle.setImageResource(when (mode) {
-            net.mspanc.twinsenradio.data.PlayMode.SHUFFLE -> R.drawable.phone_shuffle_on
+            net.mspanc.twinsenradio.data.PlayMode.SHUFFLE -> R.drawable.ic_play_mode_shuffle_phone
             net.mspanc.twinsenradio.data.PlayMode.MOST_LISTENED -> R.drawable.ic_play_mode_most_listened_phone
             net.mspanc.twinsenradio.data.PlayMode.SAVED_ORDER -> R.drawable.ic_play_mode_ordered_phone
         })
         shuffleLabel?.apply {
             text = mode.label
-            setTextColor(if (mode == net.mspanc.twinsenradio.data.PlayMode.SAVED_ORDER) PhoneUi.TEXT else theme.accent)
+            setTextColor(PhoneUi.TEXT)
         }
+        androidx.appcompat.widget.TooltipCompat.setTooltipText(shuffle, "Play mode: ${mode.label}")
         shuffle.isSelected = mode != net.mspanc.twinsenradio.data.PlayMode.SAVED_ORDER
         shuffle.isEnabled = c?.isSessionCommandAvailable(SHUFFLE) == true
         shuffle.contentDescription = when {
