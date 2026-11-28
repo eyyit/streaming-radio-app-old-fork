@@ -12,4 +12,17 @@ internal object CollectionQueue {
 
     fun startIndex(ids: List<String>, current: String?): Int? =
         if (ids.isEmpty()) null else ids.indexOf(current).coerceAtLeast(0)
+
+    /**
+     * Reconciles a snapshotted queue order against updated collection membership:
+     * removes departed stations and appends newcomers without re-ranking survivors.
+     */
+    fun reconcileSnapshot(snapshot: List<String>, currentMembers: List<String>): List<String> {
+        if (snapshot.isEmpty()) return currentMembers.distinct()
+        val available = currentMembers.toSet()
+        val kept = snapshot.filter { it in available }.distinct()
+        val keptSet = kept.toSet()
+        val added = currentMembers.filter { it !in keptSet }.distinct()
+        return kept + added
+    }
 }

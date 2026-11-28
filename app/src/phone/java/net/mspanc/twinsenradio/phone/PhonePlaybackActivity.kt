@@ -692,9 +692,10 @@ abstract class PhonePlaybackActivity : AppCompatActivity() {
         future.addListener({
             if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return@addListener
             runCatching { future.get() }.onSuccess {
-                if (it.resultCode != SessionResult.RESULT_SUCCESS) message("Shuffle could not be changed.")
+                if (it.resultCode != SessionResult.RESULT_SUCCESS) message("Play mode could not be changed.")
+                else message("Play mode: ${prefs.playMode.label}")
                 refreshPlaybackUi()
-            }.onFailure { message("Shuffle could not be changed.") }
+            }.onFailure { message("Play mode could not be changed.") }
         }, ContextCompat.getMainExecutor(this))
     }
     private fun togglePlayback() {
@@ -717,13 +718,18 @@ abstract class PhonePlaybackActivity : AppCompatActivity() {
         favorite.imageTintList = ColorStateList.valueOf(PhoneUi.TEXT)
         favorite.isSelected = selected; favorite.isEnabled = shown != null
         favorite.contentDescription = if (selected) "Remove station from Favorites" else "Add station to Favorites"
-        shuffle.setImageResource(if (prefs.randomStationOrder) R.drawable.phone_shuffle_on else R.drawable.phone_shuffle_off)
-        shuffle.isSelected = prefs.randomStationOrder
+        val mode = prefs.playMode
+        val nextMode = mode.next(prefs.mostListenedModeEnabled)
+        shuffle.setImageResource(when (mode) {
+            net.mspanc.twinsenradio.data.PlayMode.SHUFFLE -> R.drawable.phone_shuffle_on
+            net.mspanc.twinsenradio.data.PlayMode.MOST_LISTENED -> R.drawable.ic_play_mode_most_listened_aa
+            net.mspanc.twinsenradio.data.PlayMode.SAVED_ORDER -> R.drawable.phone_shuffle_off
+        })
+        shuffle.isSelected = mode != net.mspanc.twinsenradio.data.PlayMode.SAVED_ORDER
         shuffle.isEnabled = c?.isSessionCommandAvailable(SHUFFLE) == true
         shuffle.contentDescription = when {
-            !shuffle.isEnabled -> "Shuffle stations unavailable"
-            prefs.randomStationOrder -> "Disable shuffle stations"
-            else -> "Enable shuffle stations"
+            !shuffle.isEnabled -> "Play mode unavailable"
+            else -> "Play mode: ${mode.label}. Change to ${nextMode.label}."
         }
         play.background = PhoneUi.shape(this, theme.accent, 80)
         play.imageTintList = ColorStateList.valueOf(PhoneUi.TEXT)

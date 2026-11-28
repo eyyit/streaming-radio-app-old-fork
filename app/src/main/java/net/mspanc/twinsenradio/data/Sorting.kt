@@ -1,6 +1,39 @@
 package net.mspanc.twinsenradio.data
 
 /**
+ * Shared playback order mode across AAOS and Phone.
+ *
+ * [SAVED_ORDER] is the default. [MOST_LISTENED] is opt-in (gated by
+ * `Prefs.mostListenedModeEnabled`) and ranks All stations and Favorites by
+ * accumulated listening time with saved order as tie-breaker. [SHUFFLE]
+ * traverses stations through persisted `StationTraversal`.
+ */
+enum class PlayMode(val storageKey: String, val label: String) {
+    SAVED_ORDER("saved_order", "Saved order"),
+    MOST_LISTENED("most_listened", "Most listened"),
+    SHUFFLE("shuffle", "Shuffle");
+
+    fun effective(mostListenedEnabled: Boolean): PlayMode =
+        if (this == MOST_LISTENED && !mostListenedEnabled) SAVED_ORDER else this
+
+    fun next(mostListenedEnabled: Boolean): PlayMode {
+        val cycle = available(mostListenedEnabled)
+        val current = effective(mostListenedEnabled)
+        val index = cycle.indexOf(current)
+        return cycle[(index + 1) % cycle.size]
+    }
+
+    companion object {
+        fun available(mostListenedEnabled: Boolean): List<PlayMode> =
+            if (mostListenedEnabled) listOf(SAVED_ORDER, MOST_LISTENED, SHUFFLE)
+            else listOf(SAVED_ORDER, SHUFFLE)
+
+        fun fromStorage(raw: String?): PlayMode? =
+            entries.firstOrNull { it.storageKey == raw }
+    }
+}
+
+/**
  * Ordering of the station list.
  *
  * [DEFAULT] is the order from the file - arranged thematically, so similar

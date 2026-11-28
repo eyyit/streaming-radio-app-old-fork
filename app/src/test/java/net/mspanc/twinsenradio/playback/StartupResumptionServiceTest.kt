@@ -707,6 +707,61 @@ class StartupResumptionServiceTest {
         }
     }
 
+    @Test fun automotiveRemovesNativeShuffleCommandAndPreparesIdleOrderedSkips() {
+        val stations = repo.all()
+        prefs.activeBrowseParent = RadioService.NODE_ALL
+        prefs.playMode = net.mspanc.twinsenradio.data.PlayMode.SAVED_ORDER
+        withService { service, player, callback, session ->
+            val result = callback.onConnect(session, controller)
+            if (net.mspanc.twinsenradio.BuildConfig.IS_AUTOMOTIVE) {
+                assertFalse(
+                    "AAOS must not advertise ExoPlayer COMMAND_SET_SHUFFLE_MODE",
+                    result.availablePlayerCommands.contains(androidx.media3.common.Player.COMMAND_SET_SHUFFLE_MODE)
+                )
+            }
+            val wrapper = KeepCurrentStreamPlayer(player).apply {
+                stationNavigation = { delta -> navigate(service, delta) }
+            }
+            wrapper.setShuffleModeEnabled(true)
+            if (net.mspanc.twinsenradio.BuildConfig.IS_AUTOMOTIVE) {
+                assertFalse("AAOS wrapper must keep ExoPlayer shuffle OFF", player.shuffleModeEnabled)
+            }
+            player.setMediaItems(stations.map {
+                MediaItem.Builder().setMediaId(it.mediaId).setUri(it.stream).build()
+            }, 0, 0)
+            assertEquals(androidx.media3.common.Player.STATE_IDLE, player.playbackState)
+            player.playWhenReady = true
+            wrapper.seekToNextMediaItem()
+            assertEquals(stations[1].mediaId, player.currentMediaItem!!.mediaId)
+            assertNotEquals("Ordered skip from IDLE must call prepare()",
+                androidx.media3.common.Player.STATE_IDLE, player.playbackState)
+        }
+    }
+
+    @Test fun multiItemSetMediaItemsRemapsStartIndexAndRejectsAllUnresolved() {
+        val stations = repo.all()
+        withService { _, _, callback, session ->
+            val items = mutableListOf(
+                MediaItem.Builder().setMediaId("st:missing").build(),
+                MediaItem.Builder().setMediaId(stations[0].mediaId).build(),
+                MediaItem.Builder().setMediaId(stations[1].mediaId).build()
+            )
+            val resolved = callback.onSetMediaItems(session, controller, items, 1, 0).get()
+            assertEquals(2, resolved.mediaItems.size)
+            assertEquals(0, resolved.startIndex)
+            assertEquals(stations[0].mediaId, resolved.mediaItems[resolved.startIndex].mediaId)
+
+            val allMissing = callback.onSetMediaItems(
+                session,
+                controller,
+                mutableListOf(MediaItem.Builder().setMediaId("st:nope").build()),
+                0,
+                0
+            )
+            assertThrows(java.util.concurrent.ExecutionException::class.java) { allMissing.get() }
+        }
+    }
+
     private fun field(service: RadioService, name: String): Any? =
         RadioService::class.java.getDeclaredField(name).apply { isAccessible = true }.get(service)
     private fun setField(service: RadioService, name: String, value: Any?) {

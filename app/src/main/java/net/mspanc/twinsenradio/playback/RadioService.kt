@@ -58,6 +58,7 @@ import kotlinx.coroutines.launch
 import net.mspanc.twinsenradio.data.BufferProfile
 import net.mspanc.twinsenradio.data.ContentStyle
 import net.mspanc.twinsenradio.data.ListeningTimeTracker
+import net.mspanc.twinsenradio.data.PlayMode
 import net.mspanc.twinsenradio.data.Prefs
 import net.mspanc.twinsenradio.data.LineContent
 import net.mspanc.twinsenradio.data.LineSpec
@@ -245,6 +246,81 @@ class RadioService : MediaLibraryService() {
      */
     private var carControllers = 0
     private lateinit var listeningTracker: ListeningTimeTracker
+    private var activeQueueParent: String? = null
+    private var activeQueueSnapshot: List<String> = emptyList()
+    private var modeFlashText: String? = null
+    private var modeFlashUntilMs = 0L
+    private var modeFlashGeneration = 0L
+    private var modeFlashClear: Runnable? = null
+    private var lastCanonicalSubtitle: String? = null
+    private var activeModeToast: android.widget.Toast? = null
+
+    private fun resetActiveQueueSnapshot() {
+        activeQueueParent = null
+        activeQueueSnapshot = emptyList()
+    }
+
+    private fun activeQueueStations(resnapshot: Boolean = false): List<Station> {
+        val parent = prefs.activeBrowseParent
+        val live = childrenOf(parent)
+        if (resnapshot || activeQueueParent != parent || activeQueueSnapshot.isEmpty()) {
+            activeQueueParent = parent
+            activeQueueSnapshot = live.map { it.id }
+            return live
+        }
+        val reconciled = CollectionQueue.reconcileSnapshot(activeQueueSnapshot, live.map { it.id })
+        activeQueueSnapshot = reconciled
+        val byId = live.associateBy { it.id }
+        return reconciled.mapNotNull(byId::get)
+    }
+
+    private fun syncPlayerEofMode() {
+        if (!this::player.isInitialized || !this::prefs.isInitialized) return
+        player.pauseAtEndOfMediaItems =
+            !net.mspanc.twinsenradio.BuildConfig.IS_AUTOMOTIVE || prefs.playMode == PlayMode.SHUFFLE
+    }
+
+    private fun clearPlayModeFlash() {
+        modeFlashClear?.let { clockHandler.removeCallbacks(it) }
+        modeFlashClear = null
+        modeFlashGeneration++
+        modeFlashText = null
+        modeFlashUntilMs = 0L
+    }
+
+    private fun triggerPlayModeFeedback(mode: PlayMode) {
+        val message = "Play mode: ${mode.label}"
+        if (net.mspanc.twinsenradio.BuildConfig.IS_AUTOMOTIVE) {
+            activeModeToast?.cancel()
+            activeModeToast = android.widget.Toast.makeText(
+                this@RadioService,
+                message,
+                android.widget.Toast.LENGTH_SHORT
+            ).also { it.show() }
+            if (this::player.isInitialized &&
+                player.currentMediaItem != null &&
+                player.playWhenReady &&
+                player.playbackState == Player.STATE_READY &&
+                joinPhase() == JoinPhase.NONE &&
+                !lostAir
+            ) {
+                modeFlashClear?.let { clockHandler.removeCallbacks(it) }
+                val generation = ++modeFlashGeneration
+                modeFlashText = message
+                modeFlashUntilMs = SystemClock.elapsedRealtime() + MODE_FLASH_MS
+                val clear = Runnable {
+                    if (modeFlashGeneration != generation) return@Runnable
+                    modeFlashClear = null
+                    modeFlashText = null
+                    modeFlashUntilMs = 0L
+                    refreshCurrentMetadata(force = true, why = "play-mode-flash-end")
+                }
+                modeFlashClear = clear
+                clockHandler.postDelayed(clear, MODE_FLASH_MS)
+                refreshCurrentMetadata(force = true, why = "play-mode-flash")
+            }
+        }
+    }
 
     private fun syncListeningTracker() {
         if (!this::listeningTracker.isInitialized || !this::player.isInitialized) return
@@ -262,10 +338,17 @@ class RadioService : MediaLibraryService() {
         // every switch is noise in a file meant to be read.
         if (key != null && !isBookkeeping(key)) Trace.write("cfg") { put("key", key) }
         when (key) {
-            "active_browse_parent" -> refreshAutomotiveQueue()
-            "random_station_order" -> {
+            "active_browse_parent" -> {
+                resetActiveQueueSnapshot()
+                refreshAutomotiveQueue(resnapshot = true)
+            }
+            Prefs.KEY_PLAY_MODE, Prefs.KEY_MOST_LISTENED_ENABLED,
+            Prefs.KEY_RANDOM_STATION_ORDER, Prefs.KEY_SORT_BY_LISTENING_TIME -> {
                 stationTraversal.invalidateOrder()
                 saveStationTraversal()
+                syncPlayerEofMode()
+                notifyBrowseNodesChanged(NODE_ALL, NODE_FAVOURITES)
+                refreshAutomotiveQueue(resnapshot = true)
                 if (this@RadioService::session.isInitialized) {
                     session.setCustomLayout(customLayout())
                 }
@@ -287,12 +370,6 @@ class RadioService : MediaLibraryService() {
             }
             "preset_order" -> {
                 notifyBrowseNodesChanged(NODE_FAVOURITES)
-                refreshAutomotiveQueue()
-            }
-            Prefs.KEY_SORT_BY_LISTENING_TIME -> {
-                stationTraversal.invalidateOrder()
-                saveStationTraversal()
-                notifyBrowseNodesChanged(NODE_ALL, NODE_FAVOURITES)
                 refreshAutomotiveQueue()
             }
             Prefs.KEY_STYLE_BROWSABLE, Prefs.KEY_STYLE_PLAYABLE, Prefs.KEY_M3U -> {
@@ -320,8 +397,8 @@ class RadioService : MediaLibraryService() {
             else -> when {
                 key?.startsWith("stream_") == true -> reloadCurrentStation()
                 key?.startsWith(Prefs.KEY_LISTEN_MS_PREFIX) == true && prefs.sortByListeningTime -> {
+                    // Refresh ranked browse lists without re-sorting the live active queue mid-drive.
                     notifyBrowseNodesChanged(NODE_ALL, NODE_FAVOURITES)
-                    refreshAutomotiveQueue()
                 }
             }
         }
@@ -479,6 +556,9 @@ class RadioService : MediaLibraryService() {
         PlaybackStatusBus.setActuallyPlaying(false)
         PlaybackStatusBus.resetMissingTrackInfo()
         clockTick?.let { clockHandler.removeCallbacks(it) }
+        clearPlayModeFlash()
+        activeModeToast?.cancel()
+        activeModeToast = null
         cancelConnecting()
         prefs.unregisterListener(prefsListener)
         reconnect.stop()
@@ -597,7 +677,7 @@ class RadioService : MediaLibraryService() {
             .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSourceFactory)
             .setHandleAudioBecomingNoisy(true)
-            .setPauseAtEndOfMediaItems(!net.mspanc.twinsenradio.BuildConfig.IS_AUTOMOTIVE)
+            .setPauseAtEndOfMediaItems(!net.mspanc.twinsenradio.BuildConfig.IS_AUTOMOTIVE || prefs.playMode == PlayMode.SHUFFLE)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
             .apply {
@@ -610,6 +690,7 @@ class RadioService : MediaLibraryService() {
                 )
                 // Keep station skip commands available at either end, including one-item scopes.
                 repeatMode = Player.REPEAT_MODE_ALL
+                shuffleModeEnabled = false
             }
     }
 
@@ -630,8 +711,8 @@ class RadioService : MediaLibraryService() {
             // the RMF cover art would briefly show instead of the Nowy Swiat logo.
             resetStationState()
             id?.let { stationTraversal.observe(it); saveStationTraversal() }
-            // Also prune a former outside item after an automatic stream transition.
-            if (!net.mspanc.twinsenradio.BuildConfig.IS_AUTOMOTIVE) refreshAutomotiveQueue()
+            // Also prune a former outside item after navigation or automatic stream transitions.
+            refreshAutomotiveQueue()
             PlaybackStatusBus.setStation(id)
 
             Trace.station(id)
@@ -726,6 +807,15 @@ class RadioService : MediaLibraryService() {
          * costs, so carrying on is the better of the two.
          */
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (net.mspanc.twinsenradio.BuildConfig.IS_AUTOMOTIVE && !playWhenReady &&
+                reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM &&
+                prefs.playMode == PlayMode.SHUFFLE) {
+                // Shuffled AAOS playback pauses at EOF to avoid advancing sequentially,
+                // then advances through authoritative StationTraversal.
+                navigateStationOrder(1)
+                player.play()
+                return
+            }
             if (!net.mspanc.twinsenradio.BuildConfig.IS_AUTOMOTIVE && !playWhenReady &&
                 reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
                 // Clear the exhausted source; ReconnectController rejoins this same station.
@@ -1668,6 +1758,8 @@ class RadioService : MediaLibraryService() {
      * into the new one and wipe a description that had just arrived.
      */
     private fun resetStationState() {
+        clearPlayModeFlash()
+        lastCanonicalSubtitle = null
         PlaybackStatusBus.resetMissingTrackInfo()
         streamArtwork.clear()
         coverGeneration++
@@ -1867,9 +1959,23 @@ class RadioService : MediaLibraryService() {
         if (station.stream == player.currentMediaItem?.localConfiguration?.uri?.toString()) return
         debugInfo(TAG, "zmieniono strumien stacji ${station.name} na ${DiagnosticUrls.endpoint(station.stream)}")
         val wasPlaying = player.playWhenReady
-        player.setMediaItem(playableItem(station))
+        val currentIndex = player.currentMediaItemIndex.coerceAtLeast(0)
+        val updatedQueue = if (player.mediaItemCount > 0 && currentIndex < player.mediaItemCount) {
+            (0 until player.mediaItemCount).map { idx ->
+                if (idx == currentIndex) playableItem(station) else player.getMediaItemAt(idx)
+            }
+        } else {
+            val scope = activeQueueStations()
+            val merged = CollectionQueue.withSelected(scope, station) { it.id }
+            merged.map(::playableItem)
+        }
+        val targetIndex = updatedQueue.indexOfFirst {
+            Station.idFromMediaId(it.mediaId) == station.id &&
+                it.localConfiguration?.uri?.toString() == station.stream
+        }.coerceAtLeast(0)
+        player.setMediaItems(updatedQueue, targetIndex, C.TIME_UNSET)
         player.prepare()
-        if (wasPlaying) player.play()
+        player.playWhenReady = wasPlaying
     }
 
     /** Builds the quality description from the decoder format and the icy-br header. */
@@ -1996,14 +2102,23 @@ class RadioService : MediaLibraryService() {
         val targetMediaId = if (net.mspanc.twinsenradio.BuildConfig.IS_AUTOMOTIVE) {
             Station.withArtworkMediaId(station.mediaId, activeCoverArt)
         } else item.mediaId
-        if (item.mediaMetadata != fresh || item.mediaId != targetMediaId) {
+        val activeFlash = modeFlashText?.takeIf {
+            net.mspanc.twinsenradio.BuildConfig.IS_AUTOMOTIVE &&
+                SystemClock.elapsedRealtime() < modeFlashUntilMs
+        }
+        val published = if (activeFlash != null) {
+            fresh.buildUpon().setSubtitle(activeFlash).build()
+        } else fresh
+        if (item.mediaMetadata != published || item.mediaId != targetMediaId) {
             player.replaceMediaItem(
                 index,
-                item.buildUpon().setMediaId(targetMediaId).setMediaMetadata(fresh).build()
+                item.buildUpon().setMediaId(targetMediaId).setMediaMetadata(published).build()
             )
         }
+        val canonicalSubtitle = fresh.subtitle?.toString()
         if (net.mspanc.twinsenradio.BuildConfig.IS_AUTOMOTIVE &&
-            item.mediaMetadata.subtitle?.toString() != fresh.subtitle?.toString()) {
+            lastCanonicalSubtitle != canonicalSubtitle) {
+            lastCanonicalSubtitle = canonicalSubtitle
             notifyBrowseNodesChanged(NODE_ALL, NODE_FAVOURITES, NODE_RECENT,
                 NODE_GENRE_PREFIX + station.genre)
         }
@@ -2191,23 +2306,30 @@ class RadioService : MediaLibraryService() {
     )
 
     private fun shuffleButton(): CommandButton {
-        val enabled = prefs.randomStationOrder
-        val icon = if (enabled) CommandButton.ICON_SHUFFLE_ON else CommandButton.ICON_SHUFFLE_OFF
-        @Suppress("DEPRECATION")
-        return CommandButton.Builder()
+        val mode = prefs.playMode
+        val next = mode.next(prefs.mostListenedModeEnabled)
+        val label = "Play mode: ${mode.label}. Change to ${next.label}."
+        if (net.mspanc.twinsenradio.BuildConfig.IS_AUTOMOTIVE) {
+            val iconRes = when (mode) {
+                PlayMode.SAVED_ORDER -> net.mspanc.twinsenradio.R.drawable.ic_play_mode_ordered_aa
+                PlayMode.MOST_LISTENED -> net.mspanc.twinsenradio.R.drawable.ic_play_mode_most_listened_aa
+                PlayMode.SHUFFLE -> net.mspanc.twinsenradio.R.drawable.ic_play_mode_shuffle_aa
+            }
+            return CommandButton.Builder(CommandButton.ICON_UNDEFINED)
+                .setSessionCommand(CMD_TOGGLE_SHUFFLE)
+                .setDisplayName(label)
+                .setCustomIconResId(iconRes)
+                .build()
+        }
+        val iconRes = when (mode) {
+            PlayMode.SHUFFLE -> net.mspanc.twinsenradio.R.drawable.ic_session_shuffle_on
+            PlayMode.MOST_LISTENED -> net.mspanc.twinsenradio.R.drawable.ic_play_mode_most_listened_aa
+            PlayMode.SAVED_ORDER -> net.mspanc.twinsenradio.R.drawable.ic_session_shuffle_off
+        }
+        return CommandButton.Builder(CommandButton.ICON_UNDEFINED)
             .setSessionCommand(CMD_TOGGLE_SHUFFLE)
-            .setDisplayName(if (enabled) "Shuffle stations on" else "Shuffle stations off")
-            .setIconResId(
-                if (enabled) net.mspanc.twinsenradio.R.drawable.ic_session_shuffle_on
-                else net.mspanc.twinsenradio.R.drawable.ic_session_shuffle_off
-            )
-            .setExtras(
-                Bundle().apply {
-                    if (net.mspanc.twinsenradio.BuildConfig.IS_AUTOMOTIVE) {
-                        putInt(MediaConstants.EXTRAS_KEY_COMMAND_BUTTON_ICON_COMPAT, icon)
-                    }
-                }
-            )
+            .setDisplayName(label)
+            .setCustomIconResId(iconRes)
             .build()
     }
 
@@ -2388,13 +2510,19 @@ class RadioService : MediaLibraryService() {
             val playerCommands = if (access.controlPlayback)
                 MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
             else MediaSession.ConnectionResult.DEFAULT_UNTRUSTED_PLAYER_COMMANDS
+            val filteredPlayerCommands = playerCommands.buildUpon().apply {
+                if (net.mspanc.twinsenradio.BuildConfig.IS_AUTOMOTIVE) {
+                    remove(Player.COMMAND_SET_SHUFFLE_MODE)
+                }
+                if (phoneNotification) {
+                    remove(Player.COMMAND_SEEK_BACK)
+                    remove(Player.COMMAND_SEEK_FORWARD)
+                    remove(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                }
+            }.build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
                 .setAvailableSessionCommands(commands)
-                .setAvailablePlayerCommands(if (phoneNotification) playerCommands.buildUpon()
-                    .remove(Player.COMMAND_SEEK_BACK)
-                    .remove(Player.COMMAND_SEEK_FORWARD)
-                    .remove(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
-                    .build() else playerCommands)
+                .setAvailablePlayerCommands(filteredPlayerCommands)
                 // A freshly connected controller must get the current star state
                 .setCustomLayout(customLayout())
                 .build()
@@ -2473,8 +2601,10 @@ class RadioService : MediaLibraryService() {
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
                 CMD_TOGGLE_SHUFFLE.customAction -> {
-                    prefs.randomStationOrder = !prefs.randomStationOrder
+                    val next = prefs.cyclePlayMode()
+                    syncPlayerEofMode()
                     session.setCustomLayout(customLayout())
+                    triggerPlayModeFeedback(next)
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
                 CMD_TOGGLE_DIAG.customAction -> {
@@ -2803,6 +2933,9 @@ class RadioService : MediaLibraryService() {
                             UnsupportedOperationException("Selected collection has no stations"))
                     }
                     prefs.activeBrowseParent = parent
+                    resetActiveQueueSnapshot()
+                    activeQueueParent = parent
+                    activeQueueSnapshot = stations.map { it.id }
                     stationTraversal.invalidateOrder()
                     notifyBrowseNodesChanged(NODE_ROOT, NODE_ACTIVE)
                     val current = Station.idFromMediaId(player.currentMediaItem?.mediaId.orEmpty())
@@ -2825,21 +2958,40 @@ class RadioService : MediaLibraryService() {
                         selectedParent,
                         phoneSelection
                     )
-                    if (parent != prefs.activeBrowseParent) stationTraversal.invalidateOrder()
+                    val scopeChanged = parent != prefs.activeBrowseParent
+                    if (scopeChanged) {
+                        resetActiveQueueSnapshot()
+                        stationTraversal.invalidateOrder()
+                    }
                     prefs.activeBrowseParent = parent
-                    val queue = CollectionQueue.withSelected(childrenOf(parent), selected) { it.id }
+                    val queue = CollectionQueue.withSelected(
+                        activeQueueStations(resnapshot = scopeChanged),
+                        selected
+                    ) { it.id }
                     return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(
                         queue.map(::playableItem), queue.indexOfFirst { it.id == selected.id }, C.TIME_UNSET))
                 }
             }
             val stations = repo.byMediaIds(mediaItems.map { it.mediaId })
-            val resolved = mediaItems.mapIndexedNotNull { index, item ->
-                stations[index] ?: item.requestMetadata.searchQuery?.let { repo.search(it).firstOrNull() }
-            }.map(::playableItem).toMutableList()
-
-            val safeIndex = if (startIndex in resolved.indices) startIndex else 0
+            val resolvedPairs = mediaItems.mapIndexedNotNull { index, item ->
+                val resolvedStation = stations[index]
+                    ?: item.requestMetadata.searchQuery?.let { repo.search(it).firstOrNull() }
+                resolvedStation?.let { index to playableItem(it) }
+            }
+            if (resolvedPairs.isEmpty()) {
+                return Futures.immediateFailedFuture(
+                    UnsupportedOperationException("No playable stations matched request")
+                )
+            }
+            val resolved = resolvedPairs.map { it.second }.toMutableList()
+            val mappedStart = if (startIndex == C.INDEX_UNSET) 0 else {
+                resolvedPairs.indexOfFirst { it.first == startIndex }
+                    .takeIf { it >= 0 }
+                    ?: resolvedPairs.indexOfFirst { it.first > startIndex }.takeIf { it >= 0 }
+                    ?: 0
+            }
             return Futures.immediateFuture(
-                MediaSession.MediaItemsWithStartPosition(resolved, safeIndex, startPositionMs)
+                MediaSession.MediaItemsWithStartPosition(resolved, mappedStart, startPositionMs)
             )
         }
     }
@@ -2887,14 +3039,18 @@ class RadioService : MediaLibraryService() {
     }
 
     /** Update neighbors without disconnecting the station currently playing. */
-    private fun refreshAutomotiveQueue() {
+    private fun refreshAutomotiveQueue() = refreshAutomotiveQueue(resnapshot = false)
+
+    private fun refreshAutomotiveQueue(resnapshot: Boolean) {
         if (player.currentMediaItem == null) return
         val id = Station.idFromMediaId(player.currentMediaItem!!.mediaId) ?: return
-        val desired = childrenOf(prefs.activeBrowseParent)
+        val desired = activeQueueStations(resnapshot = resnapshot)
         val desiredIndex = desired.indexOfFirst { it.id == id }
         val queue = if (desiredIndex >= 0) desired else listOf(repo.byId(id) ?: return) + desired
-        if (player.mediaItemCount == queue.size && queue.indices.all {
-                Station.idFromMediaId(player.getMediaItemAt(it).mediaId) == queue[it].id
+        if (player.mediaItemCount == queue.size && queue.indices.all { idx ->
+                val item = player.getMediaItemAt(idx)
+                Station.idFromMediaId(item.mediaId) == queue[idx].id &&
+                    (item.localConfiguration?.uri?.toString() == queue[idx].stream)
             }) return
         val oldIndex = player.currentMediaItemIndex
         player.removeMediaItems(oldIndex + 1, player.mediaItemCount)
@@ -2959,31 +3115,40 @@ class RadioService : MediaLibraryService() {
     }
 
     private fun navigateStationOrder(delta: Int): Boolean {
-        val shuffled = prefs.randomStationOrder
-        if (net.mspanc.twinsenradio.BuildConfig.IS_AUTOMOTIVE && !shuffled) return false
-        val current=Station.idFromMediaId(player.currentMediaItem?.mediaId.orEmpty())
+        val current = Station.idFromMediaId(player.currentMediaItem?.mediaId.orEmpty())
         val target = stationNavigationTarget(delta, preview = false)
         saveStationTraversal()
-        if(target==null || target==current) return true
-        val wasPlaying=player.playWhenReady
-        val index=(0 until player.mediaItemCount).firstOrNull { Station.idFromMediaId(player.getMediaItemAt(it).mediaId)==target }
-        if(index!=null) player.seekToDefaultPosition(index)
+        if (target == null) return true
+        val wasPlaying = player.playWhenReady
+        if (target == current) {
+            if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) {
+                player.seekToDefaultPosition()
+                player.prepare()
+                player.playWhenReady = wasPlaying
+            }
+            return true
+        }
+        val index = (0 until player.mediaItemCount).firstOrNull {
+            Station.idFromMediaId(player.getMediaItemAt(it).mediaId) == target
+        }
+        if (index != null) player.seekToDefaultPosition(index)
         else {
-            val station=repo.byId(target) ?: return true
-            val queue=listOf(station)+childrenOf(prefs.activeBrowseParent).filterNot { it.id==target }
-            player.setMediaItems(queue.map(::playableItem),0,C.TIME_UNSET)
+            val station = repo.byId(target) ?: return true
+            val queue = listOf(station) + activeQueueStations().filterNot { it.id == target }
+            player.setMediaItems(queue.map(::playableItem), 0, C.TIME_UNSET)
         }
         // An outside station is retained only while current, never as a recurring neighbor.
-        if (!net.mspanc.twinsenradio.BuildConfig.IS_AUTOMOTIVE) refreshAutomotiveQueue()
-        player.prepare(); player.playWhenReady=wasPlaying
+        refreshAutomotiveQueue()
+        player.prepare()
+        player.playWhenReady = wasPlaying
         return true
     }
 
     private fun stationNavigationTarget(delta: Int, preview: Boolean): String? {
         val current = player.currentMediaItem?.mediaId?.let(Station::idFromMediaId)
             ?: repo.resumeCandidate()?.id?.takeIf { preview && !net.mspanc.twinsenradio.BuildConfig.IS_AUTOMOTIVE }
-        val allowed = childrenOf(prefs.activeBrowseParent).map { it.id }
-        if (!prefs.randomStationOrder) {
+        val allowed = activeQueueStations().map { it.id }
+        if (prefs.playMode != PlayMode.SHUFFLE) {
             val index = allowed.indexOf(current)
             return when {
                 allowed.isEmpty() -> null
@@ -3172,6 +3337,7 @@ class RadioService : MediaLibraryService() {
          * nobody is hearing doesn't stay up.
          */
         private const val SILENCE_GRACE_MS = 60_000L
+        private const val MODE_FLASH_MS = 2_500L
 
         const val NODE_ROOT = "/"
         const val NODE_ACTIVE = "/active"

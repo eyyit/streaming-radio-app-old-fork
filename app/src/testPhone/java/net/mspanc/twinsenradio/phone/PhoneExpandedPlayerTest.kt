@@ -57,8 +57,8 @@ class PhoneExpandedPlayerTest {
                 cast.contentDescription.toString().startsWith("Cast unavailable:")
         )
         val shuffle = descendants(actions).filterIsInstance<ImageButton>().first {
-            it.contentDescription == "Shuffle stations unavailable" }
-        assertFalse("Do not silently flip an ineffective shuffle preference", shuffle.isEnabled)
+            it.contentDescription == "Play mode unavailable" }
+        assertFalse("Do not silently flip an ineffective play mode preference", shuffle.isEnabled)
     }
 
     @Test fun hideArtworkChoiceSurvivesActivityRecreationAndCanBeReversed() {

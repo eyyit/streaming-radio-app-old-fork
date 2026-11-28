@@ -279,7 +279,14 @@ class PhoneLibraryActivity : PhonePlaybackActivity() {
                 visibility = if (this.text.isEmpty()) View.GONE else View.VISIBLE
             }
         }
-        playingFrom.text = "Playing from: ${collectionLabel()}"
+        val activeParent = prefs.activeBrowseParent.ifBlank { RadioService.NODE_ALL }
+        val modeSuffix = when (prefs.playMode) {
+            net.mspanc.twinsenradio.data.PlayMode.MOST_LISTENED ->
+                if (activeParent == RadioService.NODE_ALL || activeParent == RadioService.NODE_FAVOURITES) " · Most listened" else ""
+            net.mspanc.twinsenradio.data.PlayMode.SHUFFLE -> " · Shuffle"
+            net.mspanc.twinsenradio.data.PlayMode.SAVED_ORDER -> ""
+        }
+        playingFrom.text = "Playing from: ${collectionLabel()}$modeSuffix"
         val centerActive = intent.getBooleanExtra(PhonePlayerActivity.CENTER_ACTIVE_STATION, false)
         val activeStation = if (cast == null) PlaybackStatusBus.stationId.value else cast.stationId
         if (centerActive && activeStation != null && browse == "favorites" &&
@@ -328,7 +335,7 @@ class PhoneLibraryActivity : PhonePlaybackActivity() {
             "favorites" -> "No favorites yet. Tap a station heart to add one."
             else -> "Your library is empty. Open Settings > Playlists to add a playlist."
         }
-        val key = "${prefs.favourites}${prefs.activeBrowseParent}${repo.revisions.value}"
+        val key = "${prefs.favourites}${prefs.activeBrowseParent}${prefs.playMode}${prefs.mostListenedModeEnabled}${repo.revisions.value}"
         if (key != chooserSignature) { chooserSignature = key; rebuildChooser() }
     }
 
@@ -384,7 +391,37 @@ class PhoneLibraryActivity : PhonePlaybackActivity() {
             text.addView(PhoneUi.text(this, collectionLabel(parent), 18f))
             text.addView(PhoneUi.text(this, detail, 14f, true))
             row.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
-            if (selected) row.addView(PhoneUi.icon(this, R.drawable.ic_check, "Selected").apply {
+            if (selected) row.addView(PhoneUi.icon(this, R.drawable.ic_check, "").apply {
+                imageTintList = android.content.res.ColorStateList.valueOf(AppearanceTheme.current(this@PhoneLibraryActivity).accent)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO; isFocusable = false
+            })
+            chooser.addView(row); chooser.addView(PhoneUi.divider(this))
+        }
+        chooser.addView(PhoneUi.gap(this, 12))
+        chooser.addView(PhoneUi.text(this, "Play mode", 16f).apply {
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        })
+        net.mspanc.twinsenradio.data.PlayMode.available(prefs.mostListenedModeEnabled).forEach { mode ->
+            val selected = prefs.playMode == mode
+            val detail = when (mode) {
+                net.mspanc.twinsenradio.data.PlayMode.SAVED_ORDER -> "Plays in your saved station order"
+                net.mspanc.twinsenradio.data.PlayMode.MOST_LISTENED -> "Ranked by listening time (All stations and Favorites)"
+                net.mspanc.twinsenradio.data.PlayMode.SHUFFLE -> "Shuffles stations without repeats"
+            }
+            val row = PhoneUi.row(this).apply {
+                minimumHeight = dp(64); isClickable = true; isFocusable = true
+                contentDescription = "Play mode: ${mode.label}${if (selected) ", selected" else ""}"
+                setOnClickListener {
+                    prefs.playMode = mode
+                    renderContent()
+                    refreshPlaybackUi()
+                }
+            }
+            val text = PhoneUi.column(this)
+            text.addView(PhoneUi.text(this, mode.label, 16f))
+            text.addView(PhoneUi.text(this, detail, 13f, true))
+            row.addView(text, LinearLayout.LayoutParams(0, -2, 1f))
+            if (selected) row.addView(PhoneUi.icon(this, R.drawable.ic_check, "").apply {
                 imageTintList = android.content.res.ColorStateList.valueOf(AppearanceTheme.current(this@PhoneLibraryActivity).accent)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO; isFocusable = false
             })

@@ -43,6 +43,14 @@ class KeepCurrentStreamPlayer(player: Player) : ForwardingPlayer(player) {
         if (stationNavigation?.invoke(-1) != true) super.seekToPreviousMediaItem()
     }
 
+    override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
+        if (net.mspanc.twinsenradio.BuildConfig.IS_AUTOMOTIVE) {
+            if (this.shuffleModeEnabled) super.setShuffleModeEnabled(false)
+            return
+        }
+        super.setShuffleModeEnabled(shuffleModeEnabled)
+    }
+
     override fun setMediaItem(mediaItem: MediaItem) {
         if (isAlreadyPlaying(listOf(mediaItem))) return
         super.setMediaItem(mediaItem)
@@ -74,7 +82,7 @@ class KeepCurrentStreamPlayer(player: Player) : ForwardingPlayer(player) {
         startPositionMs: Long
     ) {
         if (startIndex in mediaItems.indices &&
-            sameStationOrMediaId(mediaItems[startIndex].mediaId, currentMediaItem?.mediaId) &&
+            sameStationAndStream(mediaItems[startIndex], currentMediaItem) &&
             playbackState != Player.STATE_IDLE && playbackState != Player.STATE_ENDED) {
             // Keep the current stream; only change its neighbors when choosing another browse context.
             val index = currentMediaItemIndex
@@ -90,20 +98,28 @@ class KeepCurrentStreamPlayer(player: Player) : ForwardingPlayer(player) {
     }
 
     /**
-     * A single item with the same mediaId as the one currently playing, with live
-     * playback. State IDLE or ENDED means the stream has to be brought up again
-     * anyway.
+     * A single item with the same mediaId and stream URI as the one currently
+     * playing, with live playback. State IDLE or ENDED means the stream has to
+     * be brought up again anyway.
      */
     private fun isAlreadyPlaying(mediaItems: List<MediaItem>): Boolean {
         if (mediaItems.size != 1) return false
-        val requested = mediaItems.first().mediaId
-        val current = currentMediaItem?.mediaId ?: return false
-        if (!sameStationOrMediaId(requested, current)) return false
+        val requested = mediaItems.first()
+        val current = currentMediaItem ?: return false
+        if (!sameStationAndStream(requested, current)) return false
         if (playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED) return false
 
-        Log.i(TAG, "stacja $requested juz gra - nie przerywam strumienia")
+        Log.i(TAG, "stacja ${requested.mediaId} juz gra - nie przerywam strumienia")
         if (!playWhenReady) play()
         return true
+    }
+
+    private fun sameStationAndStream(a: MediaItem?, b: MediaItem?): Boolean {
+        if (a == null || b == null) return false
+        if (!sameStationOrMediaId(a.mediaId, b.mediaId)) return false
+        val uriA = a.localConfiguration?.uri?.toString()
+        val uriB = b.localConfiguration?.uri?.toString()
+        return uriA == null || uriB == null || uriA == uriB
     }
 
     private fun sameStationOrMediaId(a: String?, b: String?): Boolean {

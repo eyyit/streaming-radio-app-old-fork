@@ -13,6 +13,7 @@ import android.view.ViewGroup
 import android.widget.ArrayAdapter
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -23,6 +24,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import net.mspanc.twinsenradio.R
 import net.mspanc.twinsenradio.data.AppearanceTheme
 import net.mspanc.twinsenradio.data.BufferProfile
+import net.mspanc.twinsenradio.data.PlayMode
 import net.mspanc.twinsenradio.data.Prefs
 
 /** Focused English settings for the phone app. */
@@ -91,9 +93,7 @@ class PhoneSettingsActivity : AppCompatActivity() {
             showArtworkChoices()
         }
         content.addView(PhoneUi.divider(this))
-        addPreferenceRow(content, R.string.phone_settings_station_order) {
-            showStationOrderChoices()
-        }
+        addMostListenedToggleRow(content)
         content.addView(PhoneUi.divider(this))
         addPreferenceRow(content, R.string.phone_settings_buffer) {
             showBufferChoices()
@@ -151,20 +151,26 @@ class PhoneSettingsActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showStationOrderChoices() {
-        val choices = arrayOf(
-            getString(R.string.phone_settings_station_order_saved),
-            getString(R.string.phone_settings_station_order_listening_time)
-        )
-        val selected = if (prefs.sortByListeningTime) 1 else 0
-        MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.phone_settings_station_order)
-            .setSingleChoiceItems(choices, selected) { dialog, which ->
-                prefs.sortByListeningTime = which == 1
-                dialog.dismiss()
+    private fun addMostListenedToggleRow(parent: LinearLayout) {
+        val row = PhoneUi.row(this).apply {
+            minimumHeight = dp(56)
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        val labels = PhoneUi.column(this).apply {
+            addView(PhoneUi.text(this@PhoneSettingsActivity, getString(R.string.phone_settings_enable_most_listened), 16f))
+            addView(PhoneUi.text(this@PhoneSettingsActivity, getString(R.string.phone_settings_enable_most_listened_summary), 12f, muted = true))
+        }
+        row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
+        val toggle = Switch(this).apply {
+            contentDescription = getString(R.string.phone_settings_enable_most_listened)
+            isChecked = prefs.mostListenedModeEnabled
+            jumpDrawablesToCurrentState()
+            setOnCheckedChangeListener { _, enabled ->
+                prefs.mostListenedModeEnabled = enabled
             }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+        }
+        row.addView(toggle)
+        parent.addView(row)
     }
 
     private fun showBufferChoices() {

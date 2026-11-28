@@ -183,7 +183,6 @@ class RadioManagement(
     },LinearLayout.LayoutParams(0,dp(settingsRowHeightDp(fullArea)),1f))
     val toggle=Switch(activity).apply {
      contentDescription=caption
-     isChecked=value
      if(fullArea) {
       // Explicit artwork avoids platform drawable insets shrinking the approved control.
       thumbDrawable=android.graphics.drawable.InsetDrawable(GradientDrawable().apply {
@@ -191,15 +190,25 @@ class RadioManagement(
        setColor(Color.WHITE)
        setSize(dp(44),dp(44))
       },dp(5))
-      trackDrawable=GradientDrawable().apply {
+      val onTrack=GradientDrawable().apply {
        shape=GradientDrawable.RECTANGLE
        cornerRadius=dp(27).toFloat()
-       setColor(AutomotiveDesign.BORDER)
+       setColor(coral)
        setSize(dp(108),dp(54))
       }
+      val offTrack=GradientDrawable().apply {
+       shape=GradientDrawable.RECTANGLE
+       cornerRadius=dp(27).toFloat()
+       setColor(AutomotiveDesign.CONTROL)
+       setStroke(dp(2),AutomotiveDesign.BORDER)
+       setSize(dp(108),dp(54))
+      }
+      trackDrawable=android.graphics.drawable.StateListDrawable().apply {
+       addState(intArrayOf(android.R.attr.state_checked),onTrack)
+       addState(intArrayOf(),offTrack)
+      }
       thumbTintList=ColorStateList.valueOf(Color.WHITE)
-      val states=arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf())
-      trackTintList=ColorStateList(states,intArrayOf(AutomotiveDesign.BORDER,AutomotiveDesign.CONTROL))
+      trackTintList=null
       background=null
       switchMinWidth=dp(108)
       gravity=Gravity.CENTER_VERTICAL
@@ -210,6 +219,8 @@ class RadioManagement(
       thumbTintList=ColorStateList.valueOf(coral)
       minHeight=dp(AutomotiveDesign.SETTINGS_SWITCH_HEIGHT_DP)
      }
+     isChecked=value
+     jumpDrawablesToCurrentState()
      setOnCheckedChangeListener { _,enabled -> action(enabled); changed() }
     }
     row.addView(toggle,LinearLayout.LayoutParams(if(fullArea)dp(108) else -2,dp(if(fullArea)72 else AutomotiveDesign.SETTINGS_SWITCH_HEIGHT_DP)).apply {
@@ -229,11 +240,43 @@ class RadioManagement(
      body.addView(text(activity.getString(R.string.twinsen_attribution),16f,muted))
     }
    }
+   var playModeRow:TextView?=null
+   fun updatePlayModeCaption() {
+    val caption="Play mode · ${prefs.playMode.label}"
+    playModeRow?.text=caption
+    playModeRow?.contentDescription=caption
+   }
+   fun choosePlayMode() {
+    show("Play mode","Done") { modeBody,modeDialog ->
+     modeBody.addView(text(
+      if(prefs.mostListenedModeEnabled) "Most listened applies to All stations and Favorites."
+      else "Enable Most listened mode in Settings to unlock listening-time ranking.",
+      if(fullArea)24f else 17f,muted
+     ))
+     PlayMode.available(prefs.mostListenedModeEnabled).forEach { mode ->
+      val selected=prefs.playMode==mode
+      modeBody.addView(button(mode.label,accent=selected) {
+       prefs.playMode=mode
+       updatePlayModeCaption()
+       changed()
+       modeDialog.dismiss()
+      },LinearLayout.LayoutParams(-1,dp(actionHeightDp())).apply { topMargin=dp(12) })
+     }
+    }
+   }
    if(fullArea) {
     settingsGroup { group ->
      settingsAction(group,"Theme",themeAction)
      settingsAction(group,"Manage playlists") { playlists() }
-     toggle(group,"Sort stations by listening time",prefs.sortByListeningTime) { prefs.sortByListeningTime=it }
+     settingsAction(group,"Play mode · ${prefs.playMode.label}") { choosePlayMode() }
+     playModeRow=group.getChildAt(group.childCount-1) as? TextView
+     toggle(group,"Enable Most listened mode",prefs.mostListenedModeEnabled) {
+      prefs.mostListenedModeEnabled=it
+      updatePlayModeCaption()
+     }
+     group.addView(text("Adds Most listened to Play mode. Applies to All stations and Favorites.",22f,muted).apply {
+      setPadding(dp(12),0,dp(12),dp(12))
+     })
      toggle(group,"Automatic track and station artwork",prefs.onlineArtworkEnabled) { prefs.onlineArtworkEnabled=it }
      settingsAction(group,"Refresh playlists") { refreshPlaylists() }
     }
@@ -245,7 +288,13 @@ class RadioManagement(
    } else {
     settingsAction(body,"Theme",themeAction)
     settingsAction(body,"Manage playlists") { playlists() }
-    toggle(body,"Sort stations by listening time",prefs.sortByListeningTime) { prefs.sortByListeningTime=it }
+    settingsAction(body,"Play mode · ${prefs.playMode.label}") { choosePlayMode() }
+    playModeRow=body.getChildAt(body.childCount-1) as? TextView
+    toggle(body,"Enable Most listened mode",prefs.mostListenedModeEnabled) {
+     prefs.mostListenedModeEnabled=it
+     updatePlayModeCaption()
+    }
+    body.addView(text("Adds Most listened to Play mode. Applies to All stations and Favorites.",16f,muted))
     toggle(body,"Automatic track and station artwork",prefs.onlineArtworkEnabled) { prefs.onlineArtworkEnabled=it }
     if(includeArtworkTransitions) toggle(body,"Animate artwork changes",prefs.artworkTransitionsEnabled) { prefs.artworkTransitionsEnabled=it }
     settingsAction(body,"Refresh playlists") { refreshPlaylists() }

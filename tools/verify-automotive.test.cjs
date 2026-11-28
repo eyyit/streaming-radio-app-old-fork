@@ -168,12 +168,17 @@ test('listening-time station sorting contract stays wired across shared, phone, 
   const read = rel => fs.readFileSync(path.join(repoRoot, rel), 'utf8');
   const prefs = read('app/src/main/java/net/mspanc/twinsenradio/data/Prefs.kt');
   assert.match(prefs, /const val KEY_SORT_BY_LISTENING_TIME = "sort_by_listening_time"/);
+  assert.match(prefs, /const val KEY_PLAY_MODE = "play_mode"/);
+  assert.match(prefs, /const val KEY_MOST_LISTENED_ENABLED = "most_listened_mode_enabled"/);
   assert.match(prefs, /const val KEY_LISTEN_MS_PREFIX = "listen_ms_"/);
   assert.match(prefs, /var sortByListeningTime: Boolean/);
+  assert.match(prefs, /var playMode: PlayMode/);
+  assert.match(prefs, /var mostListenedModeEnabled: Boolean/);
   assert.match(prefs, /fun listeningTimeMs\(stationId: String\): Long/);
   assert.match(prefs, /fun addListeningTimeMs\(stationId: String, deltaMs: Long\)/);
 
   const sorting = read('app/src/main/java/net/mspanc/twinsenradio/data/Sorting.kt');
+  assert.match(sorting, /enum class PlayMode\(/);
   assert.match(sorting, /class ListeningTimeTracker\(/);
   assert.match(sorting, /fun update\(stationId: String\?\): Boolean/);
   assert.match(sorting, /fun checkpoint\(\): Boolean/);
@@ -192,21 +197,28 @@ test('listening-time station sorting contract stays wired across shared, phone, 
   assert.match(service, /syncListeningTracker\(\)/);
   assert.match(service, /listeningTracker\.checkpoint\(\)/);
   assert.match(service, /listeningTracker\.stop\(\)/);
-  assert.match(service, /Prefs\.KEY_SORT_BY_LISTENING_TIME ->/);
+  assert.match(service, /Prefs\.KEY_PLAY_MODE, Prefs\.KEY_MOST_LISTENED_ENABLED,/);
 
   const castRouting = read('app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastRouting.kt');
   assert.match(castRouting, /ListeningTimeTracker\(/);
   assert.match(castRouting, /listeningTracker\.update\(/);
 
   const phoneSettings = read('app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneSettingsActivity.kt');
-  assert.match(phoneSettings, /R\.string\.phone_settings_station_order/);
-  assert.match(phoneSettings, /prefs\.sortByListeningTime/);
+  assert.match(phoneSettings, /prefs\.mostListenedModeEnabled/);
+  const phoneLibrary = read('app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneLibraryActivity.kt');
+  assert.match(phoneLibrary, /Play mode/);
+  assert.match(phoneLibrary, /prefs\.playMode/);
 
   const aaosSettings = read('app/src/automotive/java/net/mspanc/twinsenradio/automotive/RadioManagement.kt');
-  const aaosToggles = aaosSettings.match(/Sort stations by listening time",prefs\.sortByListeningTime/g) || [];
+  const aaosToggles = aaosSettings.match(/Enable Most listened mode",prefs\.mostListenedModeEnabled/g) || [];
   assert.ok(
     aaosToggles.length >= 2,
-    `RadioManagement must expose listening-time sort toggle in both full-area and dialog settings (found ${aaosToggles.length})`
+    `RadioManagement must expose Most listened mode toggle in both full-area and dialog settings (found ${aaosToggles.length})`
+  );
+  const aaosModeRows = aaosSettings.match(/Play mode · \$\{prefs\.playMode\.label\}/g) || [];
+  assert.ok(
+    aaosModeRows.length >= 2,
+    `RadioManagement must expose Play mode selector in both full-area and dialog settings (found ${aaosModeRows.length})`
   );
 
   const acceptance = read('docs/FEATURE-ACCEPTANCE.md');

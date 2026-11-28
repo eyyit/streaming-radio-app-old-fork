@@ -145,8 +145,10 @@ class ImpostorPlayerActivity : AppCompatActivity() {
   transports.addView(View(this),LinearLayout.LayoutParams(dp(74),1))
   transports.addView(icon(R.drawable.ic_transport_next,"Next station") { direction=1; controller?.seekToNextMediaItem() },LinearLayout.LayoutParams(dp(72),dp(72)))
   val shuffleBox=FrameLayout(this)
-  shuffle=icon(R.drawable.ic_control_shuffle,"Enable random station order") {
-   prefs.randomStationOrder=!prefs.randomStationOrder; renderPlayer()
+  shuffle=icon(R.drawable.ic_play_mode_ordered_aa,"Play mode: Saved order") {
+   val next=prefs.cyclePlayMode()
+   Toast.makeText(this,"Play mode: ${next.label}",Toast.LENGTH_SHORT).show()
+   renderPlayer()
   }
   shuffleBox.addView(shuffle,FrameLayout.LayoutParams(-1,dp(72)))
   shuffleDot=View(this).apply { background=bg(coral,4) }
@@ -290,9 +292,17 @@ class ImpostorPlayerActivity : AppCompatActivity() {
   renderStationDetails()
   val playing=c?.playWhenReady==true
   playPause.setImageResource(if(playing)R.drawable.ic_transport_pause else R.drawable.ic_transport_play); playPause.contentDescription=if(playing)"Pause" else "Play"
-  shuffle.setColorFilter(if(prefs.randomStationOrder)coral else Color.WHITE)
-  shuffleDot.visibility=if(prefs.randomStationOrder)View.VISIBLE else View.INVISIBLE
-  shuffle.contentDescription=if(prefs.randomStationOrder)"Disable random station order" else "Enable random station order"
+  val mode=prefs.playMode
+  val nextMode=mode.next(prefs.mostListenedModeEnabled)
+  shuffle.setImageResource(when(mode) {
+   PlayMode.SAVED_ORDER -> R.drawable.ic_play_mode_ordered_aa
+   PlayMode.MOST_LISTENED -> R.drawable.ic_play_mode_most_listened_aa
+   PlayMode.SHUFFLE -> R.drawable.ic_play_mode_shuffle_aa
+  })
+  val modeActive=mode!=PlayMode.SAVED_ORDER
+  shuffle.setColorFilter(if(modeActive)coral else Color.WHITE)
+  shuffleDot.visibility=if(modeActive)View.VISIBLE else View.INVISIBLE
+  shuffle.contentDescription="Play mode: ${mode.label}. Change to ${nextMode.label}."
   val saved=station?.id in prefs.favourites
   heart.setImageResource(if(saved)R.drawable.ic_star_filled else R.drawable.ic_star_outline); heart.setColorFilter(if(saved)coral else Color.WHITE)
   heart.contentDescription=if(saved)"Remove station from Favorites" else "Add station to Favorites"

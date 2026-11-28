@@ -1,5 +1,6 @@
 package net.mspanc.twinsenradio.playback
 
+import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
@@ -13,9 +14,9 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
  * BUFFERING state. That way no error message ever reaches Android Auto.
  *
  * Exception: persistent 4xx responses (e.g. a 404 on a decommissioned stream
- * address) won't fix themselves, so we let those through - it's better for
- * the user to see that the station needs fixing than for the app to silently
- * grind away.
+ * address) and non-retriable parser/format errors won't fix themselves, so we
+ * stop silent loader retries immediately ([C.TIME_UNSET]) and expose failure
+ * to [ReconnectController].
  */
 @UnstableApi
 class InfiniteLoadErrorHandlingPolicy : DefaultLoadErrorHandlingPolicy() {
@@ -28,8 +29,11 @@ class InfiniteLoadErrorHandlingPolicy : DefaultLoadErrorHandlingPolicy() {
             val code = exception.responseCode
             val transient = code == 408 || code == 429
             if (code in 400..499 && !transient) {
-                return super.getRetryDelayMsFor(loadErrorInfo)
+                return C.TIME_UNSET
             }
+        }
+        if (super.getRetryDelayMsFor(loadErrorInfo) == C.TIME_UNSET) {
+            return C.TIME_UNSET
         }
         val step = (loadErrorInfo.errorCount - 1).coerceIn(0, BACKOFF_MS.size - 1)
         return BACKOFF_MS[step]

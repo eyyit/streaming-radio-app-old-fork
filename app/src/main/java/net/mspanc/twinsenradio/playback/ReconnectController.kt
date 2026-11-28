@@ -9,9 +9,11 @@ import android.net.NetworkRequest
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import net.mspanc.twinsenradio.data.Station
 
 /**
  * Keeps playback alive when LTE drops in a tunnel or out in the countryside.
@@ -50,11 +52,22 @@ class ReconnectController(
     private val handler = Handler(Looper.getMainLooper())
     private val connectivity = appContext.getSystemService(ConnectivityManager::class.java)
 
+    private data class SourceKey(val stationId: String?, val uri: String?)
+
     private var attempt = 0
     private var pendingRetry: Runnable? = null
     private var stuckCheck: Runnable? = null
     private var registered = false
+    private var currentSource: SourceKey? = null
+    private var recoveryGeneration = 0L
     private val networkRecovery = NetworkRecoveryPolicy<Network>(emptySet())
+
+    private fun sourceKeyOf(item: MediaItem?): SourceKey? {
+        if (item == null) return null
+        val stationId = Station.idFromMediaId(item.mediaId) ?: item.mediaId
+        val uri = item.localConfiguration?.uri?.toString()
+        return SourceKey(stationId, uri)
+    }
 
     var status: Status = Status.OK
         private set(value) {
@@ -73,7 +86,9 @@ class ReconnectController(
             val usable = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                 caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
             handler.post {
-                if (networkRecovery.update(network, usable) && needsRevive()) {
+                val generation = recoveryGeneration
+                if (networkRecovery.update(network, usable) && needsRevive() &&
+                    generation == recoveryGeneration) {
                     networkBack("siec zwalidowana po utracie")
                 }
             }
@@ -120,10 +135,12 @@ class ReconnectController(
         runCatching { connectivity?.registerNetworkCallback(request, networkCallback) }
             .onSuccess { registered = true }
             .onFailure { Log.w(TAG, "Nie udalo sie zarejestrowac nasluchu sieci", it) }
+        currentSource = sourceKeyOf(player.currentMediaItem)
         player.addListener(this)
     }
 
     fun stop() {
+        recoveryGeneration++
         cancelPending()
         cancelStuckCheck()
         player.removeListener(this)
@@ -134,6 +151,20 @@ class ReconnectController(
     }
 
     // --- Player.Listener -----------------------------------------------------
+
+    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        val next = sourceKeyOf(mediaItem)
+        if (next == currentSource) return
+        currentSource = next
+        recoveryGeneration++
+        cancelPending()
+        cancelStuckCheck()
+        attempt = 0
+        status = Status.OK
+        if (next != null && player.playWhenReady && player.playbackState == Player.STATE_BUFFERING) {
+            scheduleStuckCheck()
+        }
+    }
 
     override fun onPlayerError(error: PlaybackException) {
         Log.w(TAG, "Blad odtwarzania: ${error.errorCodeName} (${DiagnosticUrls.failure(error)})")
@@ -155,6 +186,7 @@ class ReconnectController(
             return
         }
         if (!playWhenReady) {
+            recoveryGeneration++
             cancelPending()
             cancelStuckCheck()
             attempt = 0
@@ -195,9 +227,17 @@ class ReconnectController(
 
     private fun scheduleRetry(minDelayMs: Long = 0) {
         cancelPending()
+        val expectedGeneration = recoveryGeneration
+        val expectedSource = currentSource
         val delay = BACKOFF_MS.getOrElse(attempt) { BACKOFF_MS.last() }.coerceAtLeast(minDelayMs)
         attempt = (attempt + 1).coerceAtMost(BACKOFF_MS.size - 1)
-        val runnable = Runnable { retryNow("backoff") }
+        val runnable = Runnable {
+            if (recoveryGeneration != expectedGeneration ||
+                (expectedSource != null && sourceKeyOf(player.currentMediaItem) != expectedSource)) {
+                return@Runnable
+            }
+            retryNow("backoff")
+        }
         pendingRetry = runnable
         handler.postDelayed(runnable, delay)
         Log.i(TAG, "Ponowie za ${delay}ms (proba $attempt)")
@@ -228,6 +268,8 @@ class ReconnectController(
 
     private fun scheduleStuckCheck() {
         cancelStuckCheck()
+        val expectedGeneration = recoveryGeneration
+        val expectedSource = currentSource
         // Deliberately not tested here, only when it fires. A station change
         // reaches BUFFERING before playWhenReady is set, and that is the one
         // moment this gets armed - refusing then meant a station that never
@@ -235,6 +277,10 @@ class ReconnectController(
         // buffering in silence with no reconnect and nothing to show for it.
         // Measured 21.09.2026: 100 s on a black-holed address, not one event.
         val runnable = Runnable {
+            if (recoveryGeneration != expectedGeneration ||
+                (expectedSource != null && sourceKeyOf(player.currentMediaItem) != expectedSource)) {
+                return@Runnable
+            }
             if (player.playbackState != Player.STATE_BUFFERING || !player.playWhenReady) return@Runnable
             status = currentStatus()
             Log.i(TAG, "Buforowanie ciagnie sie ponad ${STUCK_MS}ms - $status")

@@ -195,9 +195,12 @@ class PhoneFlowUiTest {
             assertTrue(descendants(root).filterIsInstance<TextView>().any { it.text == "Playing from: Test list" })
             descendants(root).first { it.contentDescription == "Choose playback collection" }.performClick()
             val chooser = root.findViewWithTag<View>("phone_collection_chooser")
-            assertEquals(listOf("All stations", "Favorites"), descendants(chooser)
-                .mapNotNull { it.contentDescription?.toString()?.substringBefore(", ") }
-                .filter { it.isNotBlank() })
+            assertEquals(
+                listOf("All stations", "Favorites", "Play mode: Saved order", "Play mode: Shuffle"),
+                descendants(chooser)
+                    .mapNotNull { it.contentDescription?.toString()?.substringBefore(", ") }
+                    .filter { it.isNotBlank() }
+            )
             assertFalse(activity.isFinishing)
         }
         withActivity(PhoneSettingsActivity::class.java) { activity, root ->
@@ -219,15 +222,23 @@ class PhoneFlowUiTest {
         }
         val initial = repo.all()
         prefs.addListeningTimeMs(initial[1].id, 60_000L)
+        assertFalse(prefs.mostListenedModeEnabled)
         assertFalse(prefs.sortByListeningTime)
         withActivity(PhoneSettingsActivity::class.java) { _, root ->
-            val sortRow = descendants(root).filterIsInstance<TextView>()
-                .single { it.text == "Station order" }
-            (sortRow.parent as View).performClick()
-            val dialog = org.robolectric.shadows.ShadowAlertDialog.getLatestDialog()
-                as androidx.appcompat.app.AlertDialog
-            dialog.listView.performItemClick(dialog.listView.getChildAt(1), 1, 1L)
+            val enableSwitch = descendants(root).filterIsInstance<android.widget.Switch>()
+                .single { it.contentDescription == "Enable Most listened mode" }
+            enableSwitch.isChecked = true
+            assertTrue(Prefs(context).mostListenedModeEnabled)
+            assertEquals(net.mspanc.twinsenradio.data.PlayMode.SAVED_ORDER, Prefs(context).playMode)
+        }
+        withActivity(PhoneLibraryActivity::class.java) { _, root ->
+            descendants(root).first { it.contentDescription == "Choose playback collection" }.performClick()
+            val mostListenedRow = descendants(root).first {
+                it.contentDescription?.toString()?.startsWith("Play mode: Most listened") == true
+            }
+            mostListenedRow.performClick()
             assertTrue(Prefs(context).sortByListeningTime)
+            assertEquals(net.mspanc.twinsenradio.data.PlayMode.MOST_LISTENED, Prefs(context).playMode)
         }
         assertEquals(listOf("Beta", "Alpha"), repo.all().map { it.name })
     }

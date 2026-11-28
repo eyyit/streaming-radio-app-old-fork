@@ -27,9 +27,79 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("artwork_transitions_enabled", true)
         set(value) = sp.edit { putBoolean("artwork_transitions_enabled", value) }
 
+    private fun ensurePlayModeMigrated() {
+        if (sp.contains(KEY_PLAY_MODE) && sp.contains(KEY_MOST_LISTENED_ENABLED)) return
+        val legacyShuffle = sp.getBoolean(KEY_RANDOM_STATION_ORDER, false)
+        val legacyListening = sp.getBoolean(KEY_SORT_BY_LISTENING_TIME, false)
+        val enabled = if (sp.contains(KEY_MOST_LISTENED_ENABLED)) {
+            sp.getBoolean(KEY_MOST_LISTENED_ENABLED, false)
+        } else {
+            legacyListening
+        }
+        val mode = PlayMode.fromStorage(sp.getString(KEY_PLAY_MODE, null)) ?: when {
+            legacyShuffle -> PlayMode.SHUFFLE
+            legacyListening -> PlayMode.MOST_LISTENED
+            else -> PlayMode.SAVED_ORDER
+        }
+        val effective = mode.effective(enabled)
+        sp.edit()
+            .putBoolean(KEY_MOST_LISTENED_ENABLED, enabled)
+            .putString(KEY_PLAY_MODE, effective.storageKey)
+            .putBoolean(KEY_RANDOM_STATION_ORDER, effective == PlayMode.SHUFFLE)
+            .putBoolean(KEY_SORT_BY_LISTENING_TIME, effective == PlayMode.MOST_LISTENED)
+            .commit()
+    }
+
+    /** Gates whether [PlayMode.MOST_LISTENED] appears in Play mode cycling and Settings. */
+    var mostListenedModeEnabled: Boolean
+        get() {
+            ensurePlayModeMigrated()
+            return sp.getBoolean(KEY_MOST_LISTENED_ENABLED, false)
+        }
+        set(value) {
+            ensurePlayModeMigrated()
+            val current = PlayMode.fromStorage(sp.getString(KEY_PLAY_MODE, null)) ?: PlayMode.SAVED_ORDER
+            val nextMode = current.effective(value)
+            sp.edit()
+                .putBoolean(KEY_MOST_LISTENED_ENABLED, value)
+                .putString(KEY_PLAY_MODE, nextMode.storageKey)
+                .putBoolean(KEY_RANDOM_STATION_ORDER, nextMode == PlayMode.SHUFFLE)
+                .putBoolean(KEY_SORT_BY_LISTENING_TIME, nextMode == PlayMode.MOST_LISTENED)
+                .commit()
+        }
+
+    /** Authoritative playback mode across AAOS and Phone. */
+    var playMode: PlayMode
+        get() {
+            ensurePlayModeMigrated()
+            val enabled = sp.getBoolean(KEY_MOST_LISTENED_ENABLED, false)
+            val stored = PlayMode.fromStorage(sp.getString(KEY_PLAY_MODE, null)) ?: PlayMode.SAVED_ORDER
+            return stored.effective(enabled)
+        }
+        set(value) {
+            ensurePlayModeMigrated()
+            val enabled = if (value == PlayMode.MOST_LISTENED) true else sp.getBoolean(KEY_MOST_LISTENED_ENABLED, false)
+            val effective = value.effective(enabled)
+            sp.edit()
+                .putBoolean(KEY_MOST_LISTENED_ENABLED, enabled)
+                .putString(KEY_PLAY_MODE, effective.storageKey)
+                .putBoolean(KEY_RANDOM_STATION_ORDER, effective == PlayMode.SHUFFLE)
+                .putBoolean(KEY_SORT_BY_LISTENING_TIME, effective == PlayMode.MOST_LISTENED)
+                .commit()
+        }
+
+    fun cyclePlayMode(): PlayMode {
+        val next = playMode.next(mostListenedModeEnabled)
+        playMode = next
+        return next
+    }
+
     var randomStationOrder: Boolean
-        get() = sp.getBoolean("random_station_order", false)
-        set(value) { sp.edit().putBoolean("random_station_order", value).commit() }
+        get() = playMode == PlayMode.SHUFFLE
+        set(value) {
+            playMode = if (value) PlayMode.SHUFFLE
+            else if (playMode == PlayMode.SHUFFLE) PlayMode.SAVED_ORDER else playMode
+        }
 
     /**
      * A mode where every metadata field gets its Polish field name shown
@@ -565,8 +635,11 @@ class Prefs(context: Context) {
 
     /** Sort All stations and Favorites by accumulated listening time (most listened first). */
     var sortByListeningTime: Boolean
-        get() = sp.getBoolean(KEY_SORT_BY_LISTENING_TIME, false)
-        set(value) = sp.edit { putBoolean(KEY_SORT_BY_LISTENING_TIME, value) }
+        get() = playMode == PlayMode.MOST_LISTENED
+        set(value) {
+            playMode = if (value) PlayMode.MOST_LISTENED
+            else if (playMode == PlayMode.MOST_LISTENED) PlayMode.SAVED_ORDER else playMode
+        }
 
     /** Station list order, see [StationSort]. */
     var stationSort: StationSort
@@ -671,6 +744,9 @@ class Prefs(context: Context) {
         const val KEY_SORT_STATIONS = "sort_stations"
         const val KEY_SORT_DISCOVER = "sort_discover"
         const val KEY_SORT_BY_LISTENING_TIME = "sort_by_listening_time"
+        const val KEY_RANDOM_STATION_ORDER = "random_station_order"
+        const val KEY_PLAY_MODE = "play_mode"
+        const val KEY_MOST_LISTENED_ENABLED = "most_listened_mode_enabled"
 
         // Station-dependent keys - the full key is the prefix plus its identifier
         private const val KEY_STREAM_PREFIX = "stream_choice_"
