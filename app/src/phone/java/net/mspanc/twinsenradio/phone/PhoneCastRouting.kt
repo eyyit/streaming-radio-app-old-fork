@@ -53,7 +53,6 @@ class PhoneCastRouting private constructor(private val context: Context) {
         playing = { controller.isRemotePlaying() },
         toggle = { controller.toggleRemotePlayback() },
         ownsRemoteClient = { client -> client != null && controller.isOwnedRemoteMedia(client) },
-        adoptedDisplayInfo = { client -> controller.adoptedStationInfo(client) },
         onDeviceChanged = {
             controller.reconcileCurrentSession(PhoneCastController.ReconcileTrigger.DEVICE_OR_APP_CHANGED)
             changed()

@@ -9,7 +9,6 @@ import com.google.android.gms.cast.MediaStatus
 import com.google.android.gms.cast.framework.SessionTransferCallback
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -24,7 +23,7 @@ import org.robolectric.annotation.Config
 @Config(manifest = Config.NONE, sdk = [28], application = Application::class)
 class PhoneCastResilienceTest {
 
-    private fun strippedRemoteInfo(uri: String, title: String? = null): MediaInfo {
+    private fun unmarkedRemoteInfo(uri: String, title: String? = null): MediaInfo {
         val meta = MediaMetadata(MediaMetadata.MEDIA_TYPE_MUSIC_TRACK).apply {
             if (title != null) putString(MediaMetadata.KEY_TITLE, title)
         }
@@ -96,47 +95,18 @@ class PhoneCastResilienceTest {
     }
 
     @Test
-    fun sameAttachmentDeviceNameChangeAdoptsStrippedMetadataAndPreservesStationHandoff() {
-        val rig = Rig(station = station("one", STREAM), localPlaying = true)
-        val client = rig.remoteClient(initiallyPlaying = true)
-        val session = rig.session(client)
-        `when`(client.mediaInfo).thenReturn(remoteInfo(STREAM, PhoneCastPolicy.OWNER_MARKER, "one"))
-        rig.start(currentSession = session)
-        rig.completeStatus(client, success = true, hasMediaSession = true)
-
-        // Device name changes and receiver drops customData while keeping contentId.
-        rig.castListener().onDeviceNameChanged()
-        `when`(client.mediaInfo).thenReturn(strippedRemoteInfo(STREAM, title = "Station one"))
-        `when`(client.mediaStatus!!.currentItemId).thenReturn(42)
-        rig.remoteStatusUpdated(client)
-
-        assertTrue("Stripped metadata from correlated expansion must stay owned", rig.controller.isCasting())
-        assertTrue(rig.controller.isOwnedRemoteMedia(client))
-        assertEquals("one", rig.controller.adoptedStationInfo(client)?.first)
-
-        // Exact-item paused-remote / playing-phone handoff still reloads & pauses phone before playing remote.
-        val reload = rig.loadResult(client)
-        rig.remoteState(client, MediaStatus.PLAYER_STATE_PAUSED)
-        rig.controller.toggleRemotePlayback()
-        assertTrue(rig.phonePlaying)
-        rig.completeLoad(reload, success = true)
-        assertFalse(rig.phonePlaying)
-        assertTrue(rig.remoteIsPlaying(client))
-    }
-
-    @Test
-    fun unmarkedSameUrlForeignMediaIsRejectedAndSessionIdChangeRevokesAdoption() {
+    fun unmarkedSameUrlMediaIsNeverAdoptedEvenAfterDeviceNameChange() {
         // Cold start with unmarked same-URL media must NEVER be adopted.
         val coldRig = Rig(station = station("one", STREAM), localPlaying = false)
         val foreignClient = coldRig.remoteClient(initiallyPlaying = true)
         val foreignSession = coldRig.session(foreignClient)
-        `when`(foreignClient.mediaInfo).thenReturn(strippedRemoteInfo(STREAM))
+        `when`(foreignClient.mediaInfo).thenReturn(unmarkedRemoteInfo(STREAM))
         coldRig.start(currentSession = foreignSession)
         coldRig.completeStatus(foreignClient, success = true, hasMediaSession = true)
         assertFalse("Unmarked same-URL foreign media must not be adopted on cold start", coldRig.controller.isCasting())
         assertFalse(coldRig.controller.isOwnedRemoteMedia(foreignClient))
 
-        // After valid correlated stripped adoption, a currentItemId change revokes ownership immediately.
+        // Even after onDeviceNameChanged, ambiguous unmarked media must be relinquished rather than hijacked.
         val rig = Rig(station = station("one", STREAM), localPlaying = false)
         val client = rig.remoteClient(initiallyPlaying = true)
         val session = rig.session(client)
@@ -144,15 +114,49 @@ class PhoneCastResilienceTest {
         rig.start(currentSession = session)
         rig.completeStatus(client, success = true, hasMediaSession = true)
         rig.castListener().onDeviceNameChanged()
-        `when`(client.mediaInfo).thenReturn(strippedRemoteInfo(STREAM))
-        `when`(client.mediaStatus!!.currentItemId).thenReturn(100)
+        `when`(client.mediaInfo).thenReturn(unmarkedRemoteInfo(STREAM))
         rig.remoteStatusUpdated(client)
-        assertTrue(rig.controller.isOwnedRemoteMedia(client))
 
-        `when`(client.mediaStatus!!.currentItemId).thenReturn(101)
-        rig.remoteStatusUpdated(client)
-        assertFalse("Different currentItemId must revoke stripped adoption", rig.controller.isOwnedRemoteMedia(client))
+        assertFalse("Ambiguous unmarked media must not pass ownership check", rig.controller.isOwnedRemoteMedia(client))
         assertFalse(rig.controller.isCasting())
+    }
+
+    @Test
+    fun suspendedSessionBlocksOldStatusCallbackUntilResume() {
+        val rig = Rig(station = station("one", STREAM), localPlaying = false)
+        val client = rig.remoteClient(initiallyPlaying = true)
+        val session = rig.session(client)
+        `when`(client.mediaInfo).thenReturn(remoteInfo(STREAM, PhoneCastPolicy.OWNER_MARKER, "one"))
+        rig.start(currentSession = session)
+        rig.completeStatus(client, success = true, hasMediaSession = true)
+        assertTrue(rig.controller.isCasting())
+
+        // Capture old callback before suspension unregisters it.
+        val oldCallbackCaptor = org.mockito.ArgumentCaptor.forClass(com.google.android.gms.cast.framework.media.RemoteMediaClient.Callback::class.java)
+        verify(client).registerCallback(oldCallbackCaptor.capture())
+        val oldCallback = oldCallbackCaptor.value
+
+        rig.listener().onSessionSuspended(session, 1)
+        verify(client).unregisterCallback(oldCallback)
+
+        // Deliver an empty/idle status through the old callback while suspended: must NOT load or command!
+        `when`(client.mediaInfo).thenReturn(null)
+        `when`(client.mediaStatus).thenReturn(null)
+        `when`(client.hasMediaSession()).thenReturn(false)
+        oldCallback.onStatusUpdated()
+
+        verify(client, never()).load(Mockito.any(MediaLoadRequestData::class.java))
+        verify(client, never()).play()
+        verify(client, never()).pause()
+
+        // When session resumes on empty receiver, correlated transition is still intact and recovers cleanly.
+        val load = rig.loadResult(client)
+        `when`(rig.manager.currentCastSession).thenReturn(session)
+        rig.listener().onSessionResumed(session, true)
+        rig.confirmEmptyReceiver(client)
+        rig.completeLoad(load, success = true)
+        assertTrue(rig.controller.isCasting())
+        assertTrue(rig.remoteIsPlaying(client))
     }
 
     @Test
@@ -203,7 +207,7 @@ class PhoneCastResilienceTest {
     }
 
     @Test
-    fun suspendedSessionInvalidatesInFlightStopAndNullClientRebindsSession() {
+    fun nullClientRebindInvalidatesInFlightStop() {
         val rig = Rig(station = station("unknown", "https://radio.test/live"), durable = true)
         val oldClient = rig.remoteClient(initiallyPlaying = true)
         val oldSession = rig.session(oldClient)
@@ -213,13 +217,11 @@ class PhoneCastResilienceTest {
         rig.selectStationOnCast(oldClient, "unknown")
         verify(oldClient).stop()
 
-        // Session suspends / transitions to a new session with temporarily null RemoteMediaClient.
         val newSession = mock<com.google.android.gms.cast.framework.CastSession>()
         `when`(newSession.remoteMediaClient).thenReturn(null)
         `when`(rig.manager.currentCastSession).thenReturn(newSession)
         rig.controller.reconcileCurrentSession(PhoneCastController.ReconcileTrigger.DEVICE_OR_APP_CHANGED)
 
-        // Late STOP completion from old client during null-client interval must be ignored.
         rig.completeStop(stop, success = true)
         assertFalse("Old STOP must not resume phone during null-client interval", rig.phonePlaying)
         verify(rig.player, never()).play()
@@ -237,7 +239,6 @@ class PhoneCastResilienceTest {
         rig.transferCallback().onTransferring(SessionTransferCallback.TRANSFER_TYPE_UNKNOWN)
         rig.listener().onSessionEnded(oldSession, 0)
 
-        // Repeated callbacks must not renew TTL; expire past 30s.
         rig.nowMs += PhoneCastController.TRANSFER_TTL_MS + 1_000L
 
         val newClient = rig.remoteClient()
@@ -250,7 +251,7 @@ class PhoneCastResilienceTest {
     }
 
     @Test
-    fun failedTransferLoadAllowsDeliberatePlayRetryAndStartsPlayback() {
+    fun failedTransferLoadExposesCanRetryCastAndDeliberatePlayRetryStartsPlayback() {
         val rig = Rig(station = station("one", STREAM), localPlaying = false)
         val oldClient = rig.remoteClient(initiallyPlaying = true)
         val oldSession = rig.session(oldClient)
@@ -269,18 +270,42 @@ class PhoneCastResilienceTest {
         rig.confirmEmptyReceiver(newClient)
         rig.completeLoad(firstLoad, success = false)
         assertFalse(rig.controller.isCasting())
+        assertTrue("Visible UI Play button must see canRetryCast() == true", rig.controller.canRetryCast())
 
         // Automatic local event stays suppressed by failedUri.
         rig.controller.onLocalPlaybackChanged()
         verify(newClient, Mockito.times(1)).load(Mockito.any(MediaLoadRequestData::class.java))
 
-        // Deliberate Play tap clears failedUri, forces reload, AND plays on receiver even while phone is paused.
+        // Deliberate Play tap via UI route clears failedUri, forces reload, AND plays on receiver.
         val retryLoad = rig.loadResult(newClient)
         rig.controller.toggleRemotePlayback()
         rig.completeLoad(retryLoad, success = true)
         assertTrue(rig.controller.isCasting())
+        assertFalse(rig.controller.canRetryCast())
         assertTrue("Deliberate Play retry must start remote playback", rig.remoteIsPlaying(newClient))
         verify(newClient).play()
+    }
+
+    @Test
+    fun pendingReplacementLoadPauseThenPlayHonorsFinalPlayIntent() {
+        val rig = Rig(station = station("new", "https://radio.test/new.mp3"), localPlaying = false)
+        val client = rig.remoteClient(initiallyPlaying = true)
+        val session = rig.session(client)
+        val load = rig.loadResult(client)
+        `when`(client.mediaInfo).thenReturn(remoteInfo(STREAM, PhoneCastPolicy.OWNER_MARKER, "old"))
+        rig.start(currentSession = session)
+        rig.selectStationOnCast(client, "new")
+        assertTrue(rig.controller.isRemotePlaying())
+
+        // User taps Pause then taps Play while replacement LOAD is still in flight.
+        rig.controller.toggleRemotePlayback()
+        assertFalse(rig.controller.isRemotePlaying())
+        rig.controller.toggleRemotePlayback()
+        assertTrue(rig.controller.isRemotePlaying())
+
+        rig.completeLoad(load, success = true)
+        assertTrue("Final Play intent during pending replacement LOAD must play on completion", rig.remoteIsPlaying(client))
+        verify(client).play()
     }
 
     @Test
@@ -301,11 +326,9 @@ class PhoneCastResilienceTest {
         `when`(rig.manager.currentCastSession).thenReturn(newSession)
         rig.listener().onSessionResumed(newSession, false)
 
-        // First status request fails transiently; user taps Play while retry is scheduled.
         rig.completeStatusResultOnly(newClient, success = false, index = 0)
         rig.controller.toggleRemotePlayback()
 
-        // Advance timer to run the bounded retry.
         rig.advanceTimeAndRunDueTasks(PhoneCastController.STATUS_RETRY_DELAY_MS)
         `when`(newClient.mediaInfo).thenReturn(null)
         `when`(newClient.mediaStatus).thenReturn(null)
@@ -326,16 +349,14 @@ class PhoneCastResilienceTest {
         rig.start()
         rig.listener().onSessionStarted(oldSession, "old")
 
-        // Manager switches to a different currentCastSession before oldClient status resolves.
         `when`(rig.manager.currentCastSession).thenReturn(otherSession)
         rig.confirmEmptyReceiver(oldClient)
 
         verify(oldClient, never()).load(Mockito.any(MediaLoadRequestData::class.java))
-        assertNull(rig.controller.adoptedStationInfo(oldClient))
     }
 
     @Test
-    fun deviceIdChangeTriggersReconcileWithoutResettingDifferentDeviceOnly() {
+    fun deviceIdChangeTriggersReconcileAndRequestsStatus() {
         val rig = Rig(station = station("one", STREAM), localPlaying = false)
         val client = rig.remoteClient(initiallyPlaying = true)
         val session = rig.session(client)
@@ -347,7 +368,6 @@ class PhoneCastResilienceTest {
         rig.completeStatus(client, success = true, hasMediaSession = true)
         assertTrue(rig.controller.isCasting())
 
-        // Group deviceId changes in-place (dynamic group formation) -> re-attaches and requests status.
         `when`(session.castDevice).thenReturn(devB)
         rig.castListener().onDeviceNameChanged()
         rig.statusRequest(client, index = 1)

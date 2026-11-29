@@ -60,7 +60,6 @@ class PhoneCastNativeSession(
     private val ownsRemoteClient: (RemoteMediaClient?) -> Boolean = { client ->
         PhoneCastPolicy.ownsRemoteMedia(client?.mediaInfo?.customData?.optString("app"))
     },
-    private val adoptedDisplayInfo: (RemoteMediaClient?) -> Pair<String?, String?>? = { null },
     private val onDeviceChanged: () -> Unit = {},
     private val onUserEndedCast: () -> Unit = {}
 ) {
@@ -117,16 +116,13 @@ class PhoneCastNativeSession(
 
     internal fun displaySnapshot(): DisplaySnapshot? {
         val cast = currentOwned() ?: return null
-        val remote = cast.remoteMediaClient
-        val info = remote?.mediaInfo
+        val info = cast.remoteMediaClient?.mediaInfo
         val metadata = info?.metadata
-        val adopted = adoptedDisplayInfo(remote)
         return DisplaySnapshot(
             receiverName = cast.castDevice?.friendlyName?.takeIf { it.isNotBlank() } ?: "Casting",
             title = metadata?.getString(com.google.android.gms.cast.MediaMetadata.KEY_TITLE)
-                ?.takeIf { it.isNotBlank() } ?: adopted?.second?.takeIf { it.isNotBlank() },
+                ?.takeIf { it.isNotBlank() },
             stationId = info?.customData?.optString("stationId")?.takeIf { it.isNotBlank() }
-                ?: adopted?.first?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -177,11 +173,9 @@ class PhoneCastNativeSession(
             media.setPlaybackToRemote(checkNotNull(volume))
         } else volume?.setCurrentVolume(level)
         val remote = cast.remoteMediaClient
-        val adopted = adoptedDisplayInfo(remote)
         val title = remote?.mediaInfo?.metadata
             ?.getString(com.google.android.gms.cast.MediaMetadata.KEY_TITLE)
             ?.takeIf { it.isNotBlank() }
-            ?: adopted?.second?.takeIf { it.isNotBlank() }
             ?: cast.castDevice?.friendlyName ?: "Casting"
         val receiverName = cast.castDevice?.friendlyName ?: "Casting"
         media.setMetadata(MediaMetadata.Builder()

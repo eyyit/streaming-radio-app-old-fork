@@ -53,24 +53,13 @@ class PhoneCastController(
         EXPLICIT_USER_ACTION
     }
 
-    internal data class AdoptedMediaRecord(
-        val attachmentGeneration: Int,
-        val client: RemoteMediaClient,
-        val mediaItemId: Int?,
-        val uri: String,
-        val stationId: String?,
-        val title: String?
-    )
-
     private data class CorrelatedTransition(
         val sourceSession: CastSession?,
         val uri: String,
         val stationId: String?,
-        val title: String?,
         val shouldPlay: Boolean,
         val intentEpoch: Long,
         val createdAtMs: Long,
-        val allowStrippedAdoption: Boolean,
         val allowResumeInitialLoad: Boolean
     )
 
@@ -97,8 +86,6 @@ class PhoneCastController(
     private var pendingStationId: String? = null
     private var loadedUri: String? = null
     private var loadedStationId: String? = null
-    private var loadedTitle: String? = null
-    private var adoptedMedia: AdoptedMediaRecord? = null
     private var correlatedTransition: CorrelatedTransition? = null
     private var intentEpoch = 0L
     private var userEndedSession: CastSession? = null
@@ -143,10 +130,7 @@ class PhoneCastController(
     private val transferCallback = object : SessionTransferCallback() {
         override fun onTransferring(transferType: Int) {
             if (!active) return
-            captureCorrelatedTransition(
-                allowStrippedAdoption = true,
-                allowResumeInitialLoad = true
-            )
+            captureCorrelatedTransition(allowResumeInitialLoad = true)
         }
 
         override fun onTransferred(transferType: Int, sessionState: SessionState) {
@@ -190,12 +174,16 @@ class PhoneCastController(
         override fun onSessionSuspended(session: CastSession, reason: Int) {
             if (!active) return
             if (attachedSession != null && session !== attachedSession) return
-            captureCorrelatedTransition(
-                allowStrippedAdoption = true,
-                allowResumeInitialLoad = true
-            )
+            captureCorrelatedTransition(allowResumeInitialLoad = true)
             cancelStatusAttempt()
             requestGeneration += 1
+            attachmentGeneration += 1
+            remoteClient?.let { old -> remoteCallback?.let(old::unregisterCallback) }
+            remoteCallback = null
+            statusResolvedGeneration = null
+            initialLoadAllowedGeneration = null
+            recoveryLoadAllowedGeneration = null
+            explicitPlayRequestedGeneration = null
             pendingPlay = false
             pendingStop = false
             awaitingFormat = null
@@ -290,10 +278,7 @@ class PhoneCastController(
             currentDeviceId == attachedDeviceId
         ) {
             if (trigger == ReconcileTrigger.DEVICE_OR_APP_CHANGED) {
-                captureCorrelatedTransition(
-                    allowStrippedAdoption = true,
-                    allowResumeInitialLoad = true
-                )
+                captureCorrelatedTransition(allowResumeInitialLoad = true)
                 if (statusResolvedGeneration == attachmentGeneration &&
                     loadedUri != null &&
                     currentClient.mediaStatus == null
@@ -307,10 +292,7 @@ class PhoneCastController(
 
         // Branch B: Temporarily null RemoteMediaClient — fully invalidate in-flight work and bind listener to currentSession.
         if (currentClient == null) {
-            captureCorrelatedTransition(
-                allowStrippedAdoption = true,
-                allowResumeInitialLoad = true
-            )
+            captureCorrelatedTransition(allowResumeInitialLoad = true)
             cancelStatusAttempt()
             requestGeneration += 1
             attachmentGeneration += 1
@@ -325,8 +307,6 @@ class PhoneCastController(
             remoteCallback = null
             loadedUri = null
             loadedStationId = null
-            loadedTitle = null
-            adoptedMedia = null
             pendingUri = null
             pendingStationId = null
             statusResolvedGeneration = null
@@ -344,10 +324,7 @@ class PhoneCastController(
         }
 
         // Branch C: Changed session, client, or device ID.
-        captureCorrelatedTransition(
-            allowStrippedAdoption = true,
-            allowResumeInitialLoad = true
-        )
+        captureCorrelatedTransition(allowResumeInitialLoad = true)
         val transition = freshCorrelatedTransition()
         val authSource = if (transition != null && transition.allowResumeInitialLoad) {
             LoadAuthSource.CORRELATED_TRANSITION
@@ -443,51 +420,23 @@ class PhoneCastController(
 
     fun isCasting(): Boolean = remoteClient != null && loadedUri != null
 
+    /** True when connected to an empty/owned receiver after a failed Cast load so UI Play can retry. */
+    fun canRetryCast(): Boolean {
+        val client = remoteClient ?: return false
+        if (!active || loadedUri != null || failedUri == null || !mayLoadForSession) return false
+        if (statusResolvedGeneration != attachmentGeneration) return false
+        val info = client.mediaInfo
+        if (info != null && !isOwnedRemoteMedia(client, info)) return false
+        return isCurrentActiveAttachment(client)
+    }
+
     fun isRemotePlaying(): Boolean =
         if (pendingUri != null || pendingStop || pendingPlay || (awaitingFormat != null && loadedUri != null)) {
             remoteShouldPlay
         } else remoteInPlayMode()
 
-    internal fun isOwnedRemoteMedia(client: RemoteMediaClient, info: MediaInfo? = client.mediaInfo): Boolean {
-        val owner = info?.customData?.optString(CUSTOM_OWNER)
-        if (PhoneCastPolicy.ownsRemoteMedia(owner)) return true
-        if (!owner.isNullOrBlank()) return false
-        return isValidAdoptedMedia(client, info)
-    }
-
-    internal fun adoptedStationInfo(client: RemoteMediaClient?): Pair<String?, String?>? {
-        if (client == null) return null
-        val record = adoptedMedia ?: return null
-        if (!isValidAdoptedMedia(client, client.mediaInfo)) return null
-        return record.stationId to record.title
-    }
-
-    private fun isValidAdoptedMedia(client: RemoteMediaClient, info: MediaInfo?): Boolean {
-        val record = adoptedMedia ?: return false
-        if (record.attachmentGeneration != attachmentGeneration || record.client !== client) return false
-        if (info == null) return false
-        val owner = info.customData?.optString(CUSTOM_OWNER)
-        if (!owner.isNullOrBlank()) return false
-        if (info.contentId != record.uri) return false
-        val statusItemId = client.mediaStatus?.currentItemId?.takeIf { it != 0 }
-        if (record.mediaItemId != null && statusItemId != null && statusItemId != record.mediaItemId) {
-            return false
-        }
-        return true
-    }
-
-    private fun syncAdoptedMedia(client: RemoteMediaClient) {
-        val record = adoptedMedia ?: return
-        val info = client.mediaInfo
-        if (!isValidAdoptedMedia(client, info)) {
-            adoptedMedia = null
-            return
-        }
-        val statusItemId = client.mediaStatus?.currentItemId?.takeIf { it != 0 }
-        if (record.mediaItemId == null && statusItemId != null) {
-            adoptedMedia = record.copy(mediaItemId = statusItemId)
-        }
-    }
+    internal fun isOwnedRemoteMedia(client: RemoteMediaClient, info: MediaInfo? = client.mediaInfo): Boolean =
+        PhoneCastPolicy.ownsRemoteMedia(info?.customData?.optString(CUSTOM_OWNER))
 
     private fun remoteInPlayMode(): Boolean = when (remoteClient?.mediaStatus?.playerState) {
         MediaStatus.PLAYER_STATE_PLAYING,
@@ -517,7 +466,6 @@ class PhoneCastController(
         if (pendingUri != null || pendingStop || (awaitingFormat != null && loadedUri != null)) {
             remoteShouldPlay = !remoteShouldPlay
             if (!remoteShouldPlay) {
-                intentEpoch += 1
                 correlatedTransition = null
                 recoveryLoadAllowedGeneration = null
             }
@@ -596,23 +544,17 @@ class PhoneCastController(
         )
     }
 
-    private fun captureCorrelatedTransition(
-        allowStrippedAdoption: Boolean,
-        allowResumeInitialLoad: Boolean
-    ) {
+    private fun captureCorrelatedTransition(allowResumeInitialLoad: Boolean) {
         if (attachedSession != null && attachedSession === userEndedSession) return
         val uri = pendingUri ?: loadedUri ?: return
         val stationId = pendingStationId ?: loadedStationId
-        val title = loadedTitle ?: remoteClient?.mediaInfo?.metadata?.getString(MediaMetadata.KEY_TITLE)
         val shouldPlay = isRemotePlaying() || remoteShouldPlay
         val existing = freshCorrelatedTransition()
         if (existing != null && existing.intentEpoch == intentEpoch) {
             correlatedTransition = existing.copy(
                 uri = uri,
                 stationId = stationId ?: existing.stationId,
-                title = title ?: existing.title,
                 shouldPlay = shouldPlay,
-                allowStrippedAdoption = existing.allowStrippedAdoption || allowStrippedAdoption,
                 allowResumeInitialLoad = existing.allowResumeInitialLoad || allowResumeInitialLoad
             )
             return
@@ -621,11 +563,9 @@ class PhoneCastController(
             sourceSession = attachedSession,
             uri = uri,
             stationId = stationId,
-            title = title,
             shouldPlay = shouldPlay,
             intentEpoch = intentEpoch,
             createdAtMs = clockMs(),
-            allowStrippedAdoption = allowStrippedAdoption,
             allowResumeInitialLoad = allowResumeInitialLoad
         )
     }
@@ -675,8 +615,6 @@ class PhoneCastController(
 
         loadedUri = null
         loadedStationId = null
-        loadedTitle = null
-        adoptedMedia = null
         pendingUri = null
         pendingStationId = null
         requestGeneration += 1
@@ -705,7 +643,6 @@ class PhoneCastController(
                     }
                 }
                 if (statusResolvedGeneration == statusGeneration) {
-                    syncAdoptedMedia(client)
                     val status = client.mediaStatus
                     val receiverIdle = status?.playerState == MediaStatus.PLAYER_STATE_IDLE ||
                         (status == null && client.mediaInfo == null &&
@@ -713,14 +650,13 @@ class PhoneCastController(
                     if (unconfirmedStop && pendingUri == null && !pendingStop && receiverIdle) {
                         loadedUri = null
                         loadedStationId = null
-                        loadedTitle = null
-                        adoptedMedia = null
                         remoteShouldPlay = false
                     } else {
-                        // Same-attachment recovery when onDeviceNameChanged() is followed by empty/idle or stripped receiver.
+                        // Same-attachment recovery when onDeviceNameChanged() is followed by empty/idle receiver.
                         val transition = freshCorrelatedTransition()
                         if (transition != null &&
                             transition.allowResumeInitialLoad &&
+                            isCurrentActiveAttachment(client) &&
                             pendingUri == null &&
                             !pendingStop &&
                             receiverIdle &&
@@ -728,8 +664,6 @@ class PhoneCastController(
                         ) {
                             loadedUri = null
                             loadedStationId = null
-                            loadedTitle = null
-                            adoptedMedia = null
                             mayLoadForSession = true
                             recoveryLoadAllowedGeneration = statusGeneration
                             loadCurrentStation()
@@ -750,8 +684,6 @@ class PhoneCastController(
                             failedUri = loadedUri
                             loadedUri = null
                             loadedStationId = null
-                            loadedTitle = null
-                            adoptedMedia = null
                             pendingPlay = false
                             remoteShouldPlay = false
                             onMessage("Could not play this station on the Cast device.")
@@ -935,8 +867,6 @@ class PhoneCastController(
         // Receiver is empty after confirmed status resolution.
         loadedUri = null
         loadedStationId = null
-        loadedTitle = null
-        adoptedMedia = null
         remoteShouldPlay = false
         statusResolvedGeneration = attachmentGeneration
         when (effectiveAuth) {
@@ -966,43 +896,15 @@ class PhoneCastController(
 
     private fun adoptOwnedRemoteMedia(client: RemoteMediaClient, generation: Int) {
         if (!active || remoteClient !== client || generation != requestGeneration ||
-            pendingUri != null || pendingStop) return
+            pendingUri != null || pendingStop || loadedUri != null) return
         val info = client.mediaInfo ?: return
         val custom = info.customData
-        val owner = custom?.optString(CUSTOM_OWNER)
-        if (PhoneCastPolicy.ownsRemoteMedia(owner)) {
-            if (loadedUri != null) return
-            adoptedMedia = null
-            loadedUri = info.contentId
-            loadedStationId = custom?.optString(CUSTOM_STATION_ID)?.takeIf { it.isNotBlank() }
-            loadedTitle = info.metadata?.getString(MediaMetadata.KEY_TITLE)?.takeIf { it.isNotBlank() }
-            mayLoadForSession = true
-            remoteShouldPlay = remoteInPlayMode()
-            correlatedTransition = null
-            return
-        }
-        if (!owner.isNullOrBlank()) return
-        // Stripped customData adoption requires a strictly correlated transition with matching URI.
-        val transition = freshCorrelatedTransition() ?: return
-        if (!transition.allowStrippedAdoption || info.contentId != transition.uri) return
-        val stationId = transition.stationId
-        val title = info.metadata?.getString(MediaMetadata.KEY_TITLE)?.takeIf { it.isNotBlank() }
-            ?: transition.title
-        adoptedMedia = AdoptedMediaRecord(
-            attachmentGeneration = attachmentGeneration,
-            client = client,
-            mediaItemId = client.mediaStatus?.currentItemId?.takeIf { it != 0 },
-            uri = info.contentId,
-            stationId = stationId,
-            title = title
-        )
+        if (!PhoneCastPolicy.ownsRemoteMedia(custom?.optString(CUSTOM_OWNER))) return
         loadedUri = info.contentId
-        loadedStationId = stationId
-        loadedTitle = title
+        loadedStationId = custom?.optString(CUSTOM_STATION_ID)?.takeIf { it.isNotBlank() }
         mayLoadForSession = true
         remoteShouldPlay = remoteInPlayMode()
         correlatedTransition = null
-        recoveryLoadAllowedGeneration = null
     }
 
     private fun relinquishForeignRemoteMedia(client: RemoteMediaClient): Boolean {
@@ -1011,8 +913,6 @@ class PhoneCastController(
         if (isOwnedRemoteMedia(client, info)) return false
         loadedUri = null
         loadedStationId = null
-        loadedTitle = null
-        adoptedMedia = null
         mayLoadForSession = false
         return true
     }
@@ -1022,7 +922,6 @@ class PhoneCastController(
         explicitAction: Boolean = false
     ) {
         val client = remoteClient ?: return
-        syncAdoptedMedia(client)
         if (relinquishForeignRemoteMedia(client)) {
             onPlaybackChanged()
             return
@@ -1194,10 +1093,8 @@ class PhoneCastController(
             correlatedTransition = null
             if (result.status.isSuccess) {
                 lease?.close()
-                adoptedMedia = null
                 loadedUri = uri
                 loadedStationId = station.id
-                loadedTitle = station.name
                 failedUri = null
                 val current = localController()
                 val currentUri = current?.currentMediaItem?.localConfiguration?.uri?.toString()
@@ -1210,7 +1107,6 @@ class PhoneCastController(
                     if (current.playWhenReady) {
                         loadedUri = null
                         loadedStationId = null
-                        loadedTitle = null
                         failedUri = uri
                         remoteShouldPlay = false
                     } else if (shouldPlay) {
@@ -1272,8 +1168,6 @@ class PhoneCastController(
                 if (result.status.isSuccess) {
                     loadedUri = null
                     loadedStationId = null
-                    loadedTitle = null
-                    adoptedMedia = null
                     remoteShouldPlay = false
 
                     if (!active) {
@@ -1336,8 +1230,6 @@ class PhoneCastController(
         attachmentGeneration += 1
         loadedUri = null
         loadedStationId = null
-        loadedTitle = null
-        adoptedMedia = null
         failedUri = null
         statusResolvedGeneration = null
         initialLoadAllowedGeneration = null
@@ -1359,12 +1251,9 @@ class PhoneCastController(
             return
         }
         // Generic session end preserves play intent ONLY for immediate manual re-selection
-        // (never authorizes stripped customData adoption or passive resume auto-load).
+        // (never authorizes passive resume auto-load).
         if (loadedUri != null && freshCorrelatedTransition() == null) {
-            captureCorrelatedTransition(
-                allowStrippedAdoption = false,
-                allowResumeInitialLoad = false
-            )
+            captureCorrelatedTransition(allowResumeInitialLoad = false)
         }
         clearRemote()
     }

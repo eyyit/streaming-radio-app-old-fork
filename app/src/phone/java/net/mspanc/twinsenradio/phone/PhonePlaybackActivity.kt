@@ -700,7 +700,7 @@ abstract class PhonePlaybackActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
     private fun togglePlayback() {
-        if (castController.isCasting()) {
+        if (castController.isCasting() || castController.canRetryCast()) {
             castController.toggleRemotePlayback()
             return
         }
@@ -742,7 +742,7 @@ abstract class PhonePlaybackActivity : AppCompatActivity() {
         val isPlaying = if (castController.isCasting()) castController.isRemotePlaying() else c?.playWhenReady == true
         play.setImageResource(if (isPlaying) R.drawable.ic_transport_pause else R.drawable.ic_transport_play)
         play.contentDescription = if (isPlaying) "Pause" else "Play"
-        play.isEnabled = castController.isCasting() ||
+        play.isEnabled = castController.isCasting() || castController.canRetryCast() ||
             (c != null && (c.currentMediaItem != null || shown != null))
         previous.isEnabled = c?.currentMediaItem != null && c.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
         next.isEnabled = c?.currentMediaItem != null && c.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
