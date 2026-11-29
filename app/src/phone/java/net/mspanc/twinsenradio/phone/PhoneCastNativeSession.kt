@@ -21,9 +21,11 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import androidx.mediarouter.media.MediaRouter
 import androidx.media3.common.util.UnstableApi
+import com.google.android.gms.cast.ApplicationMetadata
 import com.google.android.gms.cast.Cast
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastSession
+import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import kotlin.math.roundToInt
 import net.mspanc.twinsenradio.R
 
@@ -54,7 +56,13 @@ class PhoneCastNativeSession(
             android.util.Log.w("PhoneCastNativeSession", "Route capability unavailable", error)
             false
         }
-    }
+    },
+    private val ownsRemoteClient: (RemoteMediaClient?) -> Boolean = { client ->
+        PhoneCastPolicy.ownsRemoteMedia(client?.mediaInfo?.customData?.optString("app"))
+    },
+    private val adoptedDisplayInfo: (RemoteMediaClient?) -> Pair<String?, String?>? = { null },
+    private val onDeviceChanged: () -> Unit = {},
+    private val onUserEndedCast: () -> Unit = {}
 ) {
     internal data class DisplaySnapshot(
         val receiverName: String,
@@ -67,12 +75,22 @@ class PhoneCastNativeSession(
     internal var volume: VolumeProvider? = null
         private set
     private var attached: CastSession? = null
-    private var attachedClient: com.google.android.gms.cast.framework.media.RemoteMediaClient? = null
+    private var attachedClient: RemoteMediaClient? = null
+    private var attachedDeviceId: String? = null
     private var controlId: String? = null
     private var pendingVolume: Double? = null
     private var pendingAt = 0L
     private val listener = object : Cast.Listener() {
         override fun onVolumeChanged() { pendingVolume = null; sync() }
+        override fun onDeviceNameChanged() { pendingVolume = null; sync(); onDeviceChanged() }
+        override fun onApplicationMetadataChanged(applicationMetadata: ApplicationMetadata?) {
+            sync()
+            onDeviceChanged()
+        }
+        override fun onApplicationStatusChanged() {
+            sync()
+            onDeviceChanged()
+        }
     }
 
     // Android Auto station search goes through RadioService.
@@ -95,18 +113,20 @@ class PhoneCastNativeSession(
         }
     }
 
-    private fun owns(cast: CastSession): Boolean = ownsMedia() && PhoneCastPolicy.ownsRemoteMedia(
-        cast.remoteMediaClient?.mediaInfo?.customData?.optString("app"))
+    private fun owns(cast: CastSession): Boolean = ownsMedia() && ownsRemoteClient(cast.remoteMediaClient)
 
     internal fun displaySnapshot(): DisplaySnapshot? {
         val cast = currentOwned() ?: return null
-        val info = cast.remoteMediaClient?.mediaInfo
+        val remote = cast.remoteMediaClient
+        val info = remote?.mediaInfo
         val metadata = info?.metadata
+        val adopted = adoptedDisplayInfo(remote)
         return DisplaySnapshot(
             receiverName = cast.castDevice?.friendlyName?.takeIf { it.isNotBlank() } ?: "Casting",
             title = metadata?.getString(com.google.android.gms.cast.MediaMetadata.KEY_TITLE)
-                ?.takeIf { it.isNotBlank() },
+                ?.takeIf { it.isNotBlank() } ?: adopted?.second?.takeIf { it.isNotBlank() },
             stationId = info?.customData?.optString("stationId")?.takeIf { it.isNotBlank() }
+                ?: adopted?.first?.takeIf { it.isNotBlank() }
         )
     }
 
@@ -117,18 +137,23 @@ class PhoneCastNativeSession(
             null
         }
         if (cast == null) {
-            attached?.removeCastListener(listener); attached = null; attachedClient = null
+            attached?.removeCastListener(listener); attached = null; attachedClient = null; attachedDeviceId = null
             session?.release(); session = null; volume = null; controlId = null; pendingVolume = null
             context.stopService(Intent(context, PhoneCastPlaybackService::class.java))
             return
         }
+        val deviceId = cast.castDevice?.deviceId
         if (attached !== cast) {
             attached?.removeCastListener(listener)
             attached = cast
             pendingVolume = null
             cast.addCastListener(listener)
         }
+        if (attachedClient !== cast.remoteMediaClient || attachedDeviceId != deviceId) {
+            pendingVolume = null
+        }
         attachedClient = cast.remoteMediaClient
+        attachedDeviceId = deviceId
         val id = routingId(cast)
         val media = session ?: MediaSession(context, "PhoneCastNativeSession").also {
             session = it
@@ -136,6 +161,7 @@ class PhoneCastNativeSession(
         }
         val level = if (cast.isMute) 0 else (cast.volume * 50).roundToInt().coerceIn(0, 50)
         if (volume == null || controlId != id) {
+            pendingVolume = null
             controlId = id
             volume = if (Build.VERSION.SDK_INT >= 30 && id != null) {
                 object : VolumeProvider(VOLUME_CONTROL_ABSOLUTE, 50, level, id) {
@@ -151,8 +177,11 @@ class PhoneCastNativeSession(
             media.setPlaybackToRemote(checkNotNull(volume))
         } else volume?.setCurrentVolume(level)
         val remote = cast.remoteMediaClient
+        val adopted = adoptedDisplayInfo(remote)
         val title = remote?.mediaInfo?.metadata
             ?.getString(com.google.android.gms.cast.MediaMetadata.KEY_TITLE)
+            ?.takeIf { it.isNotBlank() }
+            ?: adopted?.second?.takeIf { it.isNotBlank() }
             ?: cast.castDevice?.friendlyName ?: "Casting"
         val receiverName = cast.castDevice?.friendlyName ?: "Casting"
         media.setMetadata(MediaMetadata.Builder()
@@ -235,12 +264,16 @@ class PhoneCastNativeSession(
         when (value) {
             "play" -> if (!playing()) toggle()
             "pause" -> if (playing()) toggle()
-            "stop" -> endSession(true)
+            "stop" -> {
+                onUserEndedCast()
+                endSession(true)
+            }
             "disconnect", "stop_casting" -> {
                 val expected = routeAction(it)
                 if (value == expected) {
                     // The Cast SDK's non-forced end is sender-only when another sender
                     // owns the receiver. Never force-stop receiver playback here.
+                    onUserEndedCast()
                     endSession(false)
                 } else {
                     // Ignore an action rendered for an old route capability.

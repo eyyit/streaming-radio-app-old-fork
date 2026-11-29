@@ -14,6 +14,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.mediarouter.media.MediaRouter
 import net.mspanc.twinsenradio.App
 import net.mspanc.twinsenradio.data.ListeningTimeTracker
 import net.mspanc.twinsenradio.data.Prefs
@@ -46,8 +47,32 @@ class PhoneCastRouting private constructor(private val context: Context) {
         { local?.currentMediaItem?.mediaId?.let(repo::byMediaId) },
         { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }, ::changed,
         { PhoneCastHandoffLease.connect(context) })
-    private val native = PhoneCastNativeSession(context, { controller.isCasting() },
-        { controller.isRemotePlaying() }, { controller.toggleRemotePlayback() })
+    private val native = PhoneCastNativeSession(
+        context = context,
+        ownsMedia = { controller.isCasting() },
+        playing = { controller.isRemotePlaying() },
+        toggle = { controller.toggleRemotePlayback() },
+        ownsRemoteClient = { client -> client != null && controller.isOwnedRemoteMedia(client) },
+        adoptedDisplayInfo = { client -> controller.adoptedStationInfo(client) },
+        onDeviceChanged = {
+            controller.reconcileCurrentSession(PhoneCastController.ReconcileTrigger.DEVICE_OR_APP_CHANGED)
+            changed()
+        },
+        onUserEndedCast = { controller.onUserEndedCast() }
+    )
+    private val routeCallback = object : MediaRouter.Callback() {
+        override fun onRouteSelected(router: MediaRouter, route: MediaRouter.RouteInfo, reason: Int) {
+            controller.reconcileCurrentSession(PhoneCastController.ReconcileTrigger.ROUTE_CHANGED)
+            native.sync()
+        }
+
+        override fun onRouteChanged(router: MediaRouter, route: MediaRouter.RouteInfo) {
+            if (route.isSelected) {
+                controller.reconcileCurrentSession(PhoneCastController.ReconcileTrigger.ROUTE_CHANGED)
+                native.sync()
+            }
+        }
+    }
     private val playerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) = controller.onLocalPlaybackChanged()
     }
@@ -63,6 +88,12 @@ class PhoneCastRouting private constructor(private val context: Context) {
                 android.util.Log.e("PhoneCastRouting", "Local session unavailable", error)
             }
         }, ContextCompat.getMainExecutor(context))
+        runCatching {
+            val selector = com.google.android.gms.cast.framework.CastContext.getSharedInstance(context).mergedSelector
+            if (selector != null) {
+                MediaRouter.getInstance(context).addCallback(selector, routeCallback)
+            }
+        }
         controller.onStart()
     }
 
@@ -91,6 +122,7 @@ class PhoneCastRouting private constructor(private val context: Context) {
 
     companion object {
         private var instance: PhoneCastRouting? = null
+        internal fun currentOrNull(): PhoneCastRouting? = instance
         fun get(context: Context): PhoneCastRouting = instance ?: PhoneCastRouting(context.applicationContext)
             .also { instance = it }
     }

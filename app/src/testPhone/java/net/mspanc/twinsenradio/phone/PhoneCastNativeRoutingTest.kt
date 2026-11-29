@@ -135,4 +135,38 @@ class PhoneCastNativeRoutingTest {
         verify(rig.cast).setVolume(0.34)
         assertEquals(phone, audio.getStreamVolume(AudioManager.STREAM_MUSIC))
     }
+
+    @Test fun deviceNameChangeNotifiesAndAdoptedDisplayInfoPreservesStationIdentity() {
+        val cast = mock(CastSession::class.java)
+        val remote = mock(RemoteMediaClient::class.java)
+        val device = mock(com.google.android.gms.cast.CastDevice::class.java)
+        `when`(cast.isConnected).thenReturn(true)
+        `when`(cast.remoteMediaClient).thenReturn(remote)
+        `when`(cast.castDevice).thenReturn(device)
+        `when`(device.deviceId).thenReturn("group-1")
+        `when`(device.friendlyName).thenReturn("Living Room + Kitchen")
+        `when`(cast.volume).thenReturn(0.4)
+        var deviceChangedCalls = 0
+        val native = PhoneCastNativeSession(
+            context = RuntimeEnvironment.getApplication(),
+            ownsMedia = { true },
+            playing = { true },
+            toggle = {},
+            current = { cast },
+            routingId = { "route-1" },
+            ownsRemoteClient = { it === remote },
+            adoptedDisplayInfo = { "station-1" to "WWOZ" },
+            onDeviceChanged = { deviceChangedCalls++ }
+        )
+        native.sync()
+        val snap = native.displaySnapshot()!!
+        assertEquals("Living Room + Kitchen", snap.receiverName)
+        assertEquals("WWOZ", snap.title)
+        assertEquals("station-1", snap.stationId)
+
+        val captured = ArgumentCaptor.forClass(Cast.Listener::class.java)
+        verify(cast).addCastListener(captured.capture())
+        captured.value.onDeviceNameChanged()
+        assertEquals(1, deviceChangedCalls)
+    }
 }

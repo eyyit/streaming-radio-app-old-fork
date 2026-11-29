@@ -28,13 +28,17 @@ class PhoneCastReceiverDialogFragment : MediaRouteControllerDialogFragment() {
         MediaRouteControllerDialog = PhoneCastReceiverDialog(context)
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerDialog(context) {
     private var cast: CastSession? = null
     private var client: RemoteMediaClient? = null
     private var slider: SeekBar? = null
     private var label: TextView? = null
+    private var routingListener: (() -> Unit)? = null
     private val volumeListener = object : Cast.Listener() {
         override fun onVolumeChanged() = refresh()
+        override fun onDeviceNameChanged() = rebindAndRefresh()
+        override fun onApplicationStatusChanged() = rebindAndRefresh()
     }
     private val mediaListener = object : RemoteMediaClient.Callback() {
         override fun onStatusUpdated() = refresh()
@@ -68,18 +72,29 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
         super.onStart()
         slider = mediaControlView?.findViewWithTag("cast_receiver_volume")
         label = mediaControlView?.findViewWithTag("cast_receiver_volume_label")
-        try {
-            cast = CastContext.getSharedInstance(context).sessionManager.currentCastSession
-            client = cast?.remoteMediaClient
-            cast?.addCastListener(volumeListener)
-            client?.registerCallback(mediaListener)
-        } catch (error: RuntimeException) {
-            android.util.Log.w("PhoneCastReceiverDialog", "Receiver listeners unavailable", error)
+        rebindCurrentSession()
+        runCatching {
+            val routing = PhoneCastRouting.currentOrNull()
+            if (routing != null) {
+                val listener = { rebindAndRefresh() }
+                routingListener = listener
+                routing.listeners.add(listener)
+            }
         }
         refresh()
     }
 
     override fun onStop() {
+        routingListener?.let { listener ->
+            runCatching { PhoneCastRouting.currentOrNull()?.listeners?.remove(listener) }
+        }
+        routingListener = null
+        detachListeners()
+        cast = null; client = null; slider = null; label = null
+        super.onStop()
+    }
+
+    private fun detachListeners() {
         try { cast?.removeCastListener(volumeListener) }
         catch (error: RuntimeException) {
             android.util.Log.w("PhoneCastReceiverDialog", "Receiver listener detach failed", error)
@@ -88,8 +103,26 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
         catch (error: RuntimeException) {
             android.util.Log.w("PhoneCastReceiverDialog", "Media listener detach failed", error)
         }
-        cast = null; client = null; slider = null; label = null
-        super.onStop()
+    }
+
+    private fun rebindCurrentSession() {
+        try {
+            val currentSession = CastContext.getSharedInstance(context).sessionManager.currentCastSession
+            val currentClient = currentSession?.remoteMediaClient
+            if (currentSession === cast && currentClient === client) return
+            detachListeners()
+            cast = currentSession
+            client = currentClient
+            cast?.addCastListener(volumeListener)
+            client?.registerCallback(mediaListener)
+        } catch (error: RuntimeException) {
+            android.util.Log.w("PhoneCastReceiverDialog", "Receiver listeners unavailable", error)
+        }
+    }
+
+    private fun rebindAndRefresh() {
+        rebindCurrentSession()
+        refresh()
     }
 
     private fun ownedReceiver(): CastSession? {
@@ -97,12 +130,15 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
         val remote = client ?: return null
         return try {
             val state = remote.mediaStatus?.playerState
+            val owns = PhoneCastPolicy.ownsRemoteMedia(remote.mediaInfo?.customData?.optString("app")) ||
+                runCatching { PhoneCastRouting.currentOrNull()?.controller?.isOwnedRemoteMedia(remote) == true }
+                    .getOrDefault(false)
             bound.takeIf {
                 it.isConnected && it === CastContext.getSharedInstance(context)
                     .sessionManager.currentCastSession && it.remoteMediaClient === remote &&
                     state in listOf(MediaStatus.PLAYER_STATE_PLAYING, MediaStatus.PLAYER_STATE_PAUSED,
                         MediaStatus.PLAYER_STATE_BUFFERING) &&
-                    PhoneCastPolicy.ownsRemoteMedia(remote.mediaInfo?.customData?.optString("app")) &&
+                    owns &&
                     it.volume.isFinite()
             }
         } catch (error: RuntimeException) {

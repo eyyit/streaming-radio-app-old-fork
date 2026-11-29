@@ -44,6 +44,8 @@ import java.util.IdentityHashMap
         val manager: SessionManager = mock()
         private val castContext: CastContext = mock()
         val messages = mutableListOf<String>()
+        var nowMs = 1_000L
+        val scheduledTasks = mutableListOf<Pair<Long, () -> Unit>>()
         private var activeStation: Station? = station
         private var localConnectionAvailable = true
         private val remotePlayback = IdentityHashMap<RemoteMediaClient, Int>()
@@ -66,6 +68,13 @@ import java.util.IdentityHashMap
                     com.google.common.util.concurrent.Futures.immediateFuture(durablePlayer),
                     java.util.concurrent.Executor { it.run() }
                 ) else null
+            },
+            clockMs = { nowMs },
+            scheduleDelayed = { delayMs, task ->
+                val entry = (nowMs + delayMs) to task
+                scheduledTasks.add(entry)
+                val cancel: () -> Unit = { scheduledTasks.remove(entry) }
+                cancel
             }
         ).also { controller ->
             val field = PhoneCastController::class.java.getDeclaredField("castContext\$delegate")
@@ -122,6 +131,29 @@ import java.util.IdentityHashMap
             field.isAccessible = true
             @Suppress("UNCHECKED_CAST")
             return field.get(controller) as SessionManagerListener<CastSession>
+        }
+
+        fun transferCallback(): com.google.android.gms.cast.framework.SessionTransferCallback {
+            val field = PhoneCastController::class.java.getDeclaredField("transferCallback")
+            field.isAccessible = true
+            return field.get(controller) as com.google.android.gms.cast.framework.SessionTransferCallback
+        }
+
+        fun castListener(): com.google.android.gms.cast.Cast.Listener {
+            val field = PhoneCastController::class.java.getDeclaredField("castListener")
+            field.isAccessible = true
+            return field.get(controller) as com.google.android.gms.cast.Cast.Listener
+        }
+
+        fun advanceTimeAndRunDueTasks(deltaMs: Long) {
+            nowMs += deltaMs
+            while (true) {
+                val due = scheduledTasks.filter { it.first <= nowMs }
+                if (due.isEmpty()) break
+                due.forEach { entry ->
+                    if (scheduledTasks.remove(entry)) entry.second.invoke()
+                }
+            }
         }
 
         fun session(client: RemoteMediaClient): CastSession = mock<CastSession>().also {
