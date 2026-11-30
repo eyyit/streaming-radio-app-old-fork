@@ -23,6 +23,36 @@ import org.robolectric.annotation.Config
 @Config(manifest = Config.NONE, sdk = [28], application = Application::class)
 class PhoneCastResilienceTest {
 
+    @Test
+    fun fallbackUrlsKeepOnlySameMimeIncludingLabelOnlyVariants() {
+        val backup = "https://radio.test/backup.mp3"
+        val labelled = "https://radio.test/opaque"
+        val st = station("one", STREAM).copy(streams = listOf(
+            net.mspanc.twinsenradio.data.StreamVariant(STREAM, "Primary"),
+            net.mspanc.twinsenradio.data.StreamVariant(backup, "Backup"),
+            net.mspanc.twinsenradio.data.StreamVariant(backup, "Duplicate"),
+            net.mspanc.twinsenradio.data.StreamVariant(labelled, "MP3 128"),
+            net.mspanc.twinsenradio.data.StreamVariant("https://radio.test/a.aac", "AAC"),
+            net.mspanc.twinsenradio.data.StreamVariant("https://radio.test/a.m3u8", "HLS"),
+            net.mspanc.twinsenradio.data.StreamVariant("https://radio.test/a.flac", "FLAC"),
+            net.mspanc.twinsenradio.data.StreamVariant("https://radio.test/unknown", ""),
+            net.mspanc.twinsenradio.data.StreamVariant("http://radio.test/plain.mp3", "MP3")
+        ))
+        val rig = Rig(station = st, localPlaying = true)
+        val client = rig.remoteClient()
+        val session = rig.session(client)
+        rig.loadResult(client)
+        rig.start()
+        rig.listener().onSessionStarted(session, "picked")
+        rig.confirmEmptyReceiver(client)
+
+        val info = rig.loadRequest(client).mediaInfo!!
+        assertEquals("audio/mpeg", info.contentType)
+        val urls = info.customData!!.getJSONArray("fallbackUrls")
+        assertEquals(listOf(backup, labelled), (0 until urls.length()).map(urls::getString))
+        assertFalse(rig.loadRequest(client).autoplay == true)
+    }
+
     private fun unmarkedRemoteInfo(uri: String, title: String? = null): MediaInfo {
         val meta = MediaMetadata(MediaMetadata.MEDIA_TYPE_MUSIC_TRACK).apply {
             if (title != null) putString(MediaMetadata.KEY_TITLE, title)
@@ -677,6 +707,40 @@ class PhoneCastResilienceTest {
         val st = station("a", "https://radio.test/a.mp3")
         poller.sync(true, st, st.stream)
         assertEquals(1, attempts)
+        assertEquals(null, poller.snapshotFor("a", st.stream)?.coverArtUrl)
+        poller.stop()
+    }
+
+    @Test
+    fun metadataPollerHandlesSameSongEmbeddedArtworkUpdateAndClear() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val dispatcher = kotlinx.coroutines.Dispatchers.Unconfined
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + dispatcher)
+        var sampleToReturn = PhoneCastMetadataPoller.IcySample(
+            streamTitle = "Miles Davis - So What",
+            bitrateKbps = 128,
+            codec = "MP3",
+            streamArtworkUrl = "https://www.nova.fr/art1.jpg",
+            hasStreamArtwork = true
+        )
+        val poller = PhoneCastMetadataPoller(
+            context = context,
+            scope = scope,
+            onMetadataUpdated = {},
+            ioDispatcher = dispatcher,
+            pollIntervalMs = 60_000L,
+            isOnlineArtworkEnabled = { true },
+            fetchSample = { _, _ -> sampleToReturn },
+            lookupCoverArt = { _, _ -> net.mspanc.twinsenradio.playback.CoverArtLookup.CatalogLookupResult.NotFound }
+        )
+        val st = station("a", "https://radio.test/a.mp3")
+        poller.sync(true, st, st.stream)
+        assertEquals("https://www.nova.fr/art1.jpg", poller.snapshotFor("a", st.stream)?.coverArtUrl)
+        poller.stop()
+
+        // Explicit empty StreamArtwork='' clears artwork without invoking catalog lookup.
+        sampleToReturn = sampleToReturn.copy(streamArtworkUrl = "", hasStreamArtwork = true)
+        poller.sync(true, st, st.stream)
         assertEquals(null, poller.snapshotFor("a", st.stream)?.coverArtUrl)
         poller.stop()
     }

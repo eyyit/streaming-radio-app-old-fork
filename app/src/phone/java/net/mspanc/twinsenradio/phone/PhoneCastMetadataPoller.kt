@@ -100,7 +100,8 @@ internal class PhoneCastMetadataPoller(
         val streamTitle: String?,
         val bitrateKbps: Int,
         val codec: String?,
-        val streamArtworkUrl: String? = null
+        val streamArtworkUrl: String? = null,
+        val hasStreamArtwork: Boolean = false
     )
 
     data class CastPolledMetadata(
@@ -225,14 +226,34 @@ internal class PhoneCastMetadataPoller(
                 }
                 if (titleKey != lastTitleKey) {
                     lastTitleKey = titleKey
-                    resolvedArtworkKey = if (embeddedArt != null && isOnlineArtworkEnabled()) titleKey else null
+                    resolvedArtworkKey = null
                     artworkRetryAfterMs = 0L
                     latestSnapshot = (latestSnapshot ?: CastPolledMetadata(station.id, streamUri)).copy(
                         nowPlaying = now,
-                        coverArtUrl = if (isOnlineArtworkEnabled()) embeddedArt else null,
+                        coverArtUrl = null,
                         trackInfo = null
                     )
                     changed = true
+                }
+                // Apply same-song embedded artwork updates and explicit clears independently of title changes.
+                if (sample.hasStreamArtwork) {
+                    val snap = latestSnapshot ?: CastPolledMetadata(station.id, streamUri)
+                    if (embeddedArt != null && isOnlineArtworkEnabled()) {
+                        if (snap.coverArtUrl != embeddedArt || snap.trackInfo != null) {
+                            latestSnapshot = snap.copy(coverArtUrl = embeddedArt, trackInfo = null)
+                            changed = true
+                        }
+                        resolvedArtworkKey = titleKey
+                        artworkRetryAfterMs = 0L
+                    } else if (sample.streamArtworkUrl.isNullOrEmpty()) {
+                        // Broadcaster explicitly cleared StreamArtwork=''; drop stale artwork.
+                        if (snap.coverArtUrl != null || snap.trackInfo != null) {
+                            latestSnapshot = snap.copy(coverArtUrl = null, trackInfo = null)
+                            changed = true
+                        }
+                        resolvedArtworkKey = titleKey
+                        artworkRetryAfterMs = 0L
+                    }
                 }
                 val artist = now.artist?.takeIf { it.isNotBlank() }
                 val song = now.songTitle?.takeIf { it.isNotBlank() }
@@ -367,7 +388,8 @@ internal class PhoneCastMetadataPoller(
                         streamTitle = update?.title?.takeIf { it.isNotBlank() },
                         bitrateKbps = br,
                         codec = codec,
-                        streamArtworkUrl = update?.artworkUrl?.takeIf { it.isNotBlank() }
+                        streamArtworkUrl = update?.artworkUrl,
+                        hasStreamArtwork = update?.hasArtwork == true
                     )
                 } catch (_: Throwable) {
                     return null

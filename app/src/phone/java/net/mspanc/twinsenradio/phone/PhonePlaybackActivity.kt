@@ -252,7 +252,7 @@ abstract class PhonePlaybackActivity : AppCompatActivity() {
             ?: PhoneCastRouting.get(applicationContext).displaySnapshot()?.stationId?.let(repo::byId)
             ?: repo.resumeCandidate()
     private fun activePlaybackStation(): Station? = controller?.currentMediaItem?.mediaId?.let(repo::byMediaId)
-    protected fun activeCastMetadata(stationId: String? = shownStation()?.id): PhoneCastMetadataPoller.CastPolledMetadata? =
+    internal fun activeCastMetadata(stationId: String? = shownStation()?.id): PhoneCastMetadataPoller.CastPolledMetadata? =
         PhoneCastRouting.get(applicationContext).activeCastMetadata(stationId)
     protected fun trackText(stationId: String? = shownStation()?.id): PhoneText {
         val castMeta = activeCastMetadata(stationId)

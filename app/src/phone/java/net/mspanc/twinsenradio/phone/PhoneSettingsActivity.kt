@@ -131,20 +131,12 @@ class PhoneSettingsActivity : AppCompatActivity() {
     }
 
     private fun shareDiagnosticLogs() {
+        if (!PhoneDiagnosticLog.tryBeginExport()) return
         lifecycleScope.launch {
-            val castSummary = PhoneDiagnosticLog.captureCastSummary(this@PhoneSettingsActivity)
+            val snapshot = PhoneDiagnosticLog.captureCastSummary(this@PhoneSettingsActivity)
             val report = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                PhoneDiagnosticLog.buildReport(this@PhoneSettingsActivity, castSummary)
+                PhoneDiagnosticLog.buildReport(applicationContext, snapshot)
             }
-            runCatching {
-                val clipboard = getSystemService(android.content.ClipboardManager::class.java)
-                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Streaming Radio Logs", report))
-            }
-            android.widget.Toast.makeText(
-                this@PhoneSettingsActivity,
-                "Diagnostic logs copied to clipboard",
-                android.widget.Toast.LENGTH_SHORT
-            ).show()
             val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                 type = "text/plain"
                 putExtra(android.content.Intent.EXTRA_SUBJECT, "Streaming Radio diagnostic logs")
@@ -153,7 +145,7 @@ class PhoneSettingsActivity : AppCompatActivity() {
             runCatching {
                 startActivity(android.content.Intent.createChooser(share, getString(R.string.phone_settings_share_logs)))
             }
-        }
+        }.invokeOnCompletion { PhoneDiagnosticLog.finishExport() }
     }
 
     private fun addPreferenceRow(parent: LinearLayout, label: Int, action: () -> Unit) {

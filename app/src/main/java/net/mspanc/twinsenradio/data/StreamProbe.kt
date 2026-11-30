@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.UnknownHostException
+import java.util.Locale
 
 /**
  * Checks right here, right now, whether a stream responds at all.
@@ -39,9 +40,16 @@ object StreamProbe {
 
     data class Report(val result: Result, val detail: String)
 
-    suspend fun check(url: String): Report = withContext(Dispatchers.IO) {
+    suspend fun check(url: String): Report = check(url) {
+        URL(it).openConnection() as HttpURLConnection
+    }
+
+    internal suspend fun check(
+        url: String,
+        openConnection: (String) -> HttpURLConnection
+    ): Report = withContext(Dispatchers.IO) {
         try {
-            val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            val conn = openConnection(url).apply {
                 connectTimeout = TIMEOUT_MS
                 readTimeout = TIMEOUT_MS
                 instanceFollowRedirects = true
@@ -55,13 +63,37 @@ object StreamProbe {
                     val extra = if (code == 403) " (blokada regionalna?)" else ""
                     return@withContext Report(Result.HTTP_ERROR, "HTTP $code$extra")
                 }
-                // Whether something is actually streaming - a bare 200 code can just be an error page
+                val type = conn.contentType.orEmpty()
+                val mime = type.substringBefore(';').trim().lowercase(Locale.ROOT)
+                if (mime in setOf("text/html", "application/xhtml+xml", "application/json", "text/json") ||
+                    mime.endsWith("+json")
+                ) {
+                    return@withContext Report(Result.FAILED, "serwer zwrocil strone zamiast strumienia")
+                }
+                // A socket read may return only one byte; sniff a bounded prefix across reads.
                 val buffer = ByteArray(PROBE_BYTES)
-                val read = conn.inputStream.use { it.read(buffer) }
+                val deadlineNs = System.nanoTime() + 8_000_000_000L
+                val read = conn.inputStream.use { input ->
+                    var total = 0
+                    while (total < buffer.size && System.nanoTime() < deadlineNs) {
+                        val remainingMs = ((deadlineNs - System.nanoTime()) / 1_000_000L).toInt().coerceAtLeast(1)
+                        runCatching { conn.readTimeout = remainingMs }
+                        val count = input.read(buffer, total, buffer.size - total)
+                        if (count <= 0) break
+                        total += count
+                    }
+                    total
+                }
                 if (read <= 0) {
                     return@withContext Report(Result.FAILED, "serwer nie przyslal danych")
                 }
-                val type = conn.contentType.orEmpty()
+                val prefix = String(buffer, 0, read, Charsets.UTF_8)
+                    .trimStart('\uFEFF', ' ', '\t', '\r', '\n')
+                if (prefix.startsWith("<html", ignoreCase = true) ||
+                    prefix.startsWith("<!doctype", ignoreCase = true) || prefix.startsWith("{")
+                ) {
+                    return@withContext Report(Result.FAILED, "serwer zwrocil strone zamiast strumienia")
+                }
                 val bitrate = conn.getHeaderField("icy-br")
                 val detail = buildString {
                     append(type.substringBefore(';').ifBlank { "nieznany format" })

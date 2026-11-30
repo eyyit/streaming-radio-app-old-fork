@@ -1129,8 +1129,11 @@ class PhoneCastController(
         }
         val fallbackUrls = JSONArray().apply {
             station.variants()
+                .filter { variant ->
+                    variant.url != uri && isSafeHttpsUrl(variant.url) &&
+                        PhoneCastPolicy.contentType(variant.url, variant.label) == contentType
+                }
                 .map { it.url }
-                .filter { it != uri && isSafeHttpsUrl(it) && PhoneCastPolicy.contentType(it) != null }
                 .distinct()
                 .forEach { put(it) }
         }

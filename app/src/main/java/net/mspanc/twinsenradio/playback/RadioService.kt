@@ -2252,6 +2252,7 @@ class RadioService : MediaLibraryService() {
                 ).size
                 NODE_ACTIVE -> childrenOf(resolvedActiveBrowseParent()).size
                 NODE_PLAYLISTS -> 2 + repo.playlists().size
+                NODE_GENRES -> repo.genres().size
                 else -> childrenOf(node).size
             }
             session.notifyChildrenChanged(node, count, params)
