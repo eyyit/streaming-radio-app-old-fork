@@ -15,10 +15,17 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.mediarouter.media.MediaRouter
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.launch
 import net.mspanc.twinsenradio.App
 import net.mspanc.twinsenradio.data.ListeningTimeTracker
 import net.mspanc.twinsenradio.data.Prefs
 import net.mspanc.twinsenradio.data.StationRepository
+import net.mspanc.twinsenradio.playback.MetadataFactory
+import net.mspanc.twinsenradio.playback.PlaybackStatusBus
 import net.mspanc.twinsenradio.playback.RadioService
 
 @OptIn(UnstableApi::class)
@@ -43,10 +50,16 @@ class PhoneCastRouting private constructor(private val context: Context) {
         onAccumulated = { stationId, deltaMs -> prefs.addListeningTimeMs(stationId, deltaMs) },
         nowMs = { android.os.SystemClock.elapsedRealtime() }
     )
-    val controller = PhoneCastController(context, { local },
-        { local?.currentMediaItem?.mediaId?.let(repo::byMediaId) },
-        { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() }, ::changed,
-        { PhoneCastHandoffLease.connect(context) })
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val controller = PhoneCastController(
+        activity = context,
+        localController = { local },
+        currentStation = { local?.currentMediaItem?.mediaId?.let(repo::byMediaId) },
+        onMessage = { Toast.makeText(context, it, Toast.LENGTH_SHORT).show() },
+        onPlaybackChanged = ::changed,
+        handoffLease = { PhoneCastHandoffLease.connect(context) },
+        nowPlayingSnapshot = ::nowPlayingPayload
+    )
     private val native = PhoneCastNativeSession(
         context = context,
         ownsMedia = { controller.isCasting() },
@@ -93,11 +106,59 @@ class PhoneCastRouting private constructor(private val context: Context) {
                 MediaRouter.getInstance(context).addCallback(selector, routeCallback)
             }
         }
+        scope.launch {
+            combine(
+                PlaybackStatusBus.stationId,
+                PlaybackStatusBus.nowPlaying,
+                PlaybackStatusBus.coverArtUrl,
+                PlaybackStatusBus.trackInfo,
+                PlaybackStatusBus.onAir
+            ) { _, _, _, _, _ -> Unit }.collect {
+                if (controller.isCasting()) {
+                    controller.sendNowPlayingUpdate(nowPlayingPayload())
+                }
+            }
+        }
         controller.onStart()
+    }
+
+    private fun nowPlayingPayload(): PhoneCastController.NowPlayingCastPayload? {
+        val stationId = PlaybackStatusBus.stationId.value
+            ?: local?.currentMediaItem?.mediaId?.let(net.mspanc.twinsenradio.data.Station::idFromMediaId)
+            ?: return null
+        val station = repo.byId(stationId) ?: return null
+        val text = MetadataFactory.forPhone(
+            PlaybackStatusBus.nowPlaying.value.takeUnless { PlaybackStatusBus.joining() },
+            PlaybackStatusBus.trackInfo.value,
+            PlaybackStatusBus.onAir.value,
+            prefs.presentation,
+            prefs.enrichWithYear
+        )
+        val artworkUrl = listOfNotNull(
+            PlaybackStatusBus.coverArtUrl.value,
+            station.logoUrl,
+            station.standbyArtUrl
+        ).firstOrNull { it.trim().startsWith("https://", ignoreCase = true) }
+        val subtitle = listOfNotNull(
+            PlaybackStatusBus.trackInfo.value?.year?.takeIf { it > 0 }?.toString(),
+            PlaybackStatusBus.trackInfo.value?.label?.takeIf { it.isNotBlank() },
+            PlaybackStatusBus.onAir.value?.title?.takeIf { it.isNotBlank() }
+        ).joinToString(" • ").ifBlank { null }
+        return PhoneCastController.NowPlayingCastPayload(
+            stationId = station.id,
+            stationName = station.name,
+            title = text.title.ifBlank { station.name },
+            artist = text.artist.ifBlank { station.genre.ifBlank { null } },
+            subtitle = subtitle,
+            artworkUrl = artworkUrl
+        )
     }
 
     private fun changed() {
         native.sync()
+        if (controller.isCasting()) {
+            controller.sendNowPlayingUpdate(nowPlayingPayload())
+        }
         val castStationId = if (controller.isCasting() && controller.isRemotePlaying()) {
             displaySnapshot()?.stationId
         } else null

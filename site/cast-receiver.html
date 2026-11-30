@@ -5,47 +5,525 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Streaming Radio Cast Receiver</title>
   <style>
+    :root {
+      --bg: #0b0f14;
+      --surface: rgba(18, 24, 34, 0.72);
+      --text: #f5f7fa;
+      --muted: rgba(235, 241, 248, 0.74);
+      --subtle: rgba(235, 241, 248, 0.52);
+      --accent: #4f9cf9;
+      --live: #34d399;
+      --warn: #fbbf24;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
     html, body {
       margin: 0;
       padding: 0;
       width: 100%;
       height: 100%;
-      background: #101418;
-      color: #f4f6f8;
-      font-family: system-ui, -apple-system, sans-serif;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
     }
+
+    /* Keep CAF media player mounted for audio decoding & native controls, hidden behind our UI */
     cast-media-player {
-      --background-color: #101418;
-      --splash-color: #101418;
-      --progress-color: #4f9cf9;
+      position: fixed;
+      inset: 0;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .backdrop {
+      position: fixed;
+      inset: -12%;
+      background:
+        radial-gradient(circle at 22% 28%, rgba(79, 156, 249, 0.28), transparent 55%),
+        radial-gradient(circle at 80% 78%, rgba(52, 211, 153, 0.16), transparent 50%),
+        #0b0f14;
+      background-size: cover;
+      background-position: center;
+      filter: blur(48px) saturate(1.35) brightness(0.42);
+      transform: scale(1.08);
+      transition: background-image 600ms ease, opacity 600ms ease;
+    }
+
+    .scrim {
+      position: fixed;
+      inset: 0;
+      background: linear-gradient(135deg, rgba(11, 15, 20, 0.62) 0%, rgba(11, 15, 20, 0.84) 100%);
+    }
+
+    .stage {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      height: 100%;
+      padding: max(4.5vh, 28px) max(5vw, 36px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: clamp(24px, 4.5vw, 68px);
+    }
+
+    .art-wrap {
+      position: relative;
+      flex: 0 0 auto;
+      width: clamp(190px, 34vmin, 420px);
+      height: clamp(190px, 34vmin, 420px);
+      border-radius: clamp(18px, 2.4vmin, 28px);
+      overflow: hidden;
+      background: var(--surface);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.08);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .art-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: none;
+    }
+
+    .art-img.visible {
+      display: block;
+    }
+
+    .art-fallback {
+      width: 44%;
+      height: 44%;
+      color: var(--accent);
+      opacity: 0.9;
+    }
+
+    .art-img.visible + .art-fallback {
+      display: none;
+    }
+
+    .info {
+      flex: 1 1 auto;
+      min-width: 0;
+      max-width: 62vw;
+      display: flex;
+      flex-direction: column;
+      gap: clamp(8px, 1.4vh, 18px);
+    }
+
+    .station-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.1);
+      font-size: clamp(13px, 1.7vmin, 18px);
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--text);
+    }
+
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--live);
+      box-shadow: 0 0 10px var(--live);
+    }
+
+    .pill.buffering .dot {
+      background: var(--warn);
+      box-shadow: 0 0 10px var(--warn);
+      animation: pulse 1.2s ease-in-out infinite;
+    }
+
+    .pill.paused .dot {
+      background: var(--subtle);
+      box-shadow: none;
+    }
+
+    .pill.playing .dot {
+      animation: pulse 2.2s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.82); }
+    }
+
+    .station-name {
+      font-size: clamp(16px, 2.2vmin, 26px);
+      font-weight: 600;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .title {
+      margin: 0;
+      font-size: clamp(28px, 4.6vmin, 62px);
+      font-weight: 750;
+      line-height: 1.12;
+      letter-spacing: -0.02em;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .artist {
+      margin: 0;
+      font-size: clamp(20px, 3vmin, 38px);
+      font-weight: 500;
+      color: var(--muted);
+      line-height: 1.25;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .subtitle {
+      margin: 0;
+      font-size: clamp(15px, 2vmin, 24px);
+      color: var(--subtle);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .controls {
+      margin-top: clamp(8px, 1.5vh, 18px);
+      display: none;
+      align-items: center;
+      gap: 16px;
+    }
+
+    /* Show touch button on Nest Hub / Nest Hub Max touchscreens */
+    @media (hover: none) and (pointer: coarse) {
+      .controls {
+        display: flex;
+      }
+    }
+
+    .touch-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.12);
+      color: var(--text);
+      border-radius: 999px;
+      padding: 12px 26px;
+      font-size: 18px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .touch-btn:active {
+      background: rgba(255, 255, 255, 0.24);
+    }
+
+    @media (max-aspect-ratio: 4/3) {
+      .stage {
+        flex-direction: column;
+        text-align: center;
+      }
+      .info {
+        max-width: 88vw;
+        align-items: center;
+      }
+      .station-row {
+        justify-content: center;
+      }
     }
   </style>
 </head>
 <body>
   <cast-media-player></cast-media-player>
+  <div id="backdrop" class="backdrop"></div>
+  <div class="scrim"></div>
+
+  <main class="stage">
+    <div class="art-wrap">
+      <img id="artImg" class="art-img" alt="Cover artwork" referrerpolicy="no-referrer">
+      <svg class="art-fallback" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"></path>
+        <path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"></path>
+        <circle cx="12" cy="12" r="2" fill="currentColor"></circle>
+        <path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"></path>
+        <path d="M19.1 4.9C23 8.8 23 15.2 19.1 19.1"></path>
+      </svg>
+    </div>
+
+    <section class="info">
+      <div class="station-row">
+        <span id="statusPill" class="pill buffering"><span class="dot"></span><span id="statusText">Connecting</span></span>
+        <span id="stationName" class="station-name">Streaming Radio</span>
+      </div>
+      <h1 id="trackTitle" class="title">Streaming Radio</h1>
+      <p id="trackArtist" class="artist"></p>
+      <p id="trackSubtitle" class="subtitle"></p>
+      <div class="controls">
+        <button id="toggleBtn" class="touch-btn" type="button">Pause</button>
+      </div>
+    </section>
+  </main>
+
   <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
   <script>
     (function () {
+      const NAMESPACE = "urn:x-cast:com.impostorlabs.streamingradio.nowplaying";
+      const RECONNECT_DELAYS_MS = [2000, 4000, 8000, 15000, 20000];
+
+      const backdropEl = typeof document !== "undefined" ? document.getElementById("backdrop") : null;
+      const artImgEl = typeof document !== "undefined" ? document.getElementById("artImg") : null;
+      const statusPillEl = typeof document !== "undefined" ? document.getElementById("statusPill") : null;
+      const statusTextEl = typeof document !== "undefined" ? document.getElementById("statusText") : null;
+      const stationNameEl = typeof document !== "undefined" ? document.getElementById("stationName") : null;
+      const trackTitleEl = typeof document !== "undefined" ? document.getElementById("trackTitle") : null;
+      const trackArtistEl = typeof document !== "undefined" ? document.getElementById("trackArtist") : null;
+      const trackSubtitleEl = typeof document !== "undefined" ? document.getElementById("trackSubtitle") : null;
+      const toggleBtnEl = typeof document !== "undefined" ? document.getElementById("toggleBtn") : null;
+
+      let lastLoadRequest = null;
+      let fallbackUrls = [];
+      let activeUrlIndex = 0;
+      let reconnectAttempt = 0;
+      let reconnectTimer = null;
+      let userStoppedOrPaused = false;
+      let currentArtworkUrl = "";
+
+      function isSafeHttpsUrl(url) {
+        return typeof url === "string" && /^https:\/\/[^\s"'<>]+$/i.test(url.trim());
+      }
+
+      function setStatus(mode, label) {
+        if (statusPillEl) {
+          statusPillEl.className = "pill " + mode;
+        }
+        if (statusTextEl) {
+          statusTextEl.textContent = label;
+        }
+        if (toggleBtnEl) {
+          toggleBtnEl.textContent = mode === "paused" ? "Play" : "Pause";
+        }
+      }
+
+      function setArtwork(url) {
+        const clean = isSafeHttpsUrl(url) ? url.trim() : "";
+        if (clean === currentArtworkUrl) return;
+        currentArtworkUrl = clean;
+        if (!artImgEl || !backdropEl) return;
+        if (!clean) {
+          artImgEl.classList.remove("visible");
+          artImgEl.removeAttribute("src");
+          backdropEl.style.backgroundImage = "";
+          return;
+        }
+        artImgEl.onload = function () {
+          artImgEl.classList.add("visible");
+          backdropEl.style.backgroundImage = 'url("' + clean.replace(/"/g, "%22") + '")';
+        };
+        artImgEl.onerror = function () {
+          artImgEl.classList.remove("visible");
+          backdropEl.style.backgroundImage = "";
+        };
+        artImgEl.src = clean;
+      }
+
+      function renderDisplay(data) {
+        if (!data) return;
+        const stationName = data.stationName || "Streaming Radio";
+        const title = data.title || stationName;
+        const artist = data.artist || "";
+        const subtitle = data.subtitle || "";
+        if (stationNameEl) stationNameEl.textContent = stationName;
+        if (trackTitleEl) trackTitleEl.textContent = title;
+        if (trackArtistEl) {
+          trackArtistEl.textContent = artist;
+          trackArtistEl.style.display = artist ? "" : "none";
+        }
+        if (trackSubtitleEl) {
+          trackSubtitleEl.textContent = subtitle;
+          trackSubtitleEl.style.display = subtitle ? "" : "none";
+        }
+        if (Object.prototype.hasOwnProperty.call(data, "artworkUrl")) {
+          setArtwork(data.artworkUrl);
+        }
+      }
+
+      function clearReconnectTimer() {
+        if (reconnectTimer !== null) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+      }
+
+      function scheduleReconnect(playerManager) {
+        if (userStoppedOrPaused || !lastLoadRequest || !lastLoadRequest.media) return;
+        if (reconnectAttempt >= RECONNECT_DELAYS_MS.length) {
+          setStatus("paused", "Stream unavailable");
+          return;
+        }
+        const delayMs = RECONNECT_DELAYS_MS[reconnectAttempt];
+        reconnectAttempt += 1;
+        setStatus("buffering", "Reconnecting...");
+        clearReconnectTimer();
+        reconnectTimer = setTimeout(function () {
+          reconnectTimer = null;
+          if (userStoppedOrPaused || !lastLoadRequest || !lastLoadRequest.media) return;
+          // Cycle to a fallback variant URL after 2 consecutive failures if available.
+          if (fallbackUrls.length > 1 && reconnectAttempt >= 2) {
+            activeUrlIndex = (activeUrlIndex + 1) % fallbackUrls.length;
+            const nextUrl = fallbackUrls[activeUrlIndex];
+            lastLoadRequest.media.contentId = nextUrl;
+            lastLoadRequest.media.contentUrl = nextUrl;
+          }
+          lastLoadRequest.autoplay = true;
+          try {
+            playerManager.load(lastLoadRequest);
+          } catch (_e) {
+            scheduleReconnect(playerManager);
+          }
+        }, delayMs);
+      }
+
       const context = cast.framework.CastReceiverContext.getInstance();
       const playerManager = context.getPlayerManager();
       const options = new cast.framework.CastReceiverOptions();
       options.disableIdleTimeout = false;
+      options.touchScreenOptimizedApp = true;
       options.supportedCommands =
         cast.framework.messages.Command.PAUSE |
         cast.framework.messages.Command.STREAM_VOLUME |
         cast.framework.messages.Command.STREAM_MUTE;
 
-      // Preserve live radio stream metadata and customData across Cast-for-Audio
-      // Stream Expansion / dynamic speaker group handoffs.
+      if (toggleBtnEl) {
+        toggleBtnEl.addEventListener("click", function () {
+          const state = playerManager.getPlayerState && playerManager.getPlayerState();
+          if (state === "PLAYING" || state === "BUFFERING") {
+            userStoppedOrPaused = true;
+            clearReconnectTimer();
+            playerManager.pause();
+          } else {
+            userStoppedOrPaused = false;
+            playerManager.play();
+          }
+        });
+      }
+
       playerManager.setMessageInterceptor(
         cast.framework.messages.MessageType.LOAD,
         function (loadRequestData) {
+          clearReconnectTimer();
+          reconnectAttempt = 0;
+          userStoppedOrPaused = false;
           if (loadRequestData && loadRequestData.media) {
-            loadRequestData.media.streamType = cast.framework.messages.StreamType.LIVE;
+            const media = loadRequestData.media;
+            media.streamType = cast.framework.messages.StreamType.LIVE;
+            const primaryUrl = media.contentUrl || media.contentId || "";
+            const custom = media.customData || {};
+            const extra = Array.isArray(custom.fallbackUrls) ? custom.fallbackUrls : [];
+            fallbackUrls = [primaryUrl].concat(extra.filter(function (u) {
+              return typeof u === "string" && u && u !== primaryUrl;
+            }));
+            activeUrlIndex = 0;
+            lastLoadRequest = loadRequestData;
+
+            const meta = media.metadata || {};
+            const firstImg = Array.isArray(meta.images) && meta.images.length > 0 ? meta.images[0].url : "";
+            renderDisplay({
+              stationName: custom.stationName || meta.subtitle || meta.title || "Streaming Radio",
+              title: meta.title || custom.stationName || "Streaming Radio",
+              artist: meta.artist || "",
+              subtitle: meta.albumName || "",
+              artworkUrl: firstImg
+            });
+            setStatus("buffering", "Connecting");
           }
           return loadRequestData;
         }
       );
+
+      if (playerManager.setMessageInterceptor && cast.framework.messages.MessageType.STOP) {
+        playerManager.setMessageInterceptor(
+          cast.framework.messages.MessageType.STOP,
+          function (stopData) {
+            userStoppedOrPaused = true;
+            clearReconnectTimer();
+            setStatus("paused", "Stopped");
+            return stopData;
+          }
+        );
+      }
+
+      if (playerManager.addEventListener && cast.framework.events && cast.framework.events.EventType) {
+        const E = cast.framework.events.EventType;
+        if (E.PLAYING) {
+          playerManager.addEventListener(E.PLAYING, function () {
+            reconnectAttempt = 0;
+            userStoppedOrPaused = false;
+            clearReconnectTimer();
+            setStatus("playing", "Live");
+          });
+        }
+        if (E.BUFFERING) {
+          playerManager.addEventListener(E.BUFFERING, function () {
+            if (!userStoppedOrPaused) setStatus("buffering", "Buffering");
+          });
+        }
+        if (E.PAUSE) {
+          playerManager.addEventListener(E.PAUSE, function () {
+            userStoppedOrPaused = true;
+            clearReconnectTimer();
+            setStatus("paused", "Paused");
+          });
+        }
+        if (E.ERROR) {
+          playerManager.addEventListener(E.ERROR, function () {
+            scheduleReconnect(playerManager);
+          });
+        }
+      }
+
+      if (context.addCustomMessageListener) {
+        context.addCustomMessageListener(NAMESPACE, function (event) {
+          const data = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
+          if (!data || typeof data !== "object") return;
+          renderDisplay(data);
+          // Sync updated track metadata into CAF MediaInformation so Nest Hub / Google Home cards stay current.
+          try {
+            const info = playerManager.getMediaInformation && playerManager.getMediaInformation();
+            if (info && info.metadata) {
+              if (data.title) info.metadata.title = data.title;
+              if (typeof data.artist === "string") info.metadata.artist = data.artist;
+              if (data.stationName) info.metadata.subtitle = data.stationName;
+              if (isSafeHttpsUrl(data.artworkUrl)) {
+                info.metadata.images = [{ url: data.artworkUrl.trim() }];
+              }
+              if (playerManager.setMediaInformation) {
+                playerManager.setMediaInformation(info, true);
+              }
+            }
+          } catch (_e) {
+            // Display overlay already updated.
+          }
+        });
+      }
 
       context.start(options);
     })();

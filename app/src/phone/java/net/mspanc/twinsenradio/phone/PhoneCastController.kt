@@ -1,6 +1,7 @@
 package net.mspanc.twinsenradio.phone
 
 import android.content.Context
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -16,6 +17,8 @@ import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaMetadata
 import com.google.android.gms.cast.MediaStatus
 import com.google.android.gms.cast.SessionState
+import com.google.android.gms.common.images.WebImage
+import org.json.JSONArray
 import org.json.JSONObject
 import com.google.android.gms.cast.framework.CastButtonFactory
 import com.google.android.gms.cast.framework.CastContext
@@ -37,8 +40,26 @@ class PhoneCastController(
     private val onPlaybackChanged: () -> Unit,
     private val handoffLease: () -> PhoneCastHandoffLease? = { null },
     private val clockMs: () -> Long = { SystemClock.elapsedRealtime() },
-    private val scheduleDelayed: (Long, () -> Unit) -> () -> Unit = defaultDelayedScheduler()
+    private val scheduleDelayed: (Long, () -> Unit) -> () -> Unit = defaultDelayedScheduler(),
+    private val nowPlayingSnapshot: () -> NowPlayingCastPayload? = { null }
 ) {
+    internal data class NowPlayingCastPayload(
+        val stationId: String,
+        val stationName: String,
+        val title: String?,
+        val artist: String?,
+        val subtitle: String?,
+        val artworkUrl: String?
+    ) {
+        fun toJson(): String = JSONObject().apply {
+            put("stationId", stationId)
+            put("stationName", stationName)
+            put("title", title?.takeIf { it.isNotBlank() } ?: stationName)
+            put("artist", artist.orEmpty())
+            put("subtitle", subtitle.orEmpty())
+            put("artworkUrl", artworkUrl?.takeIf(::isSafeHttpsUrl).orEmpty())
+        }.toString()
+    }
     internal enum class ReconcileTrigger {
         DEVICE_OR_APP_CHANGED,
         ROUTE_CHANGED,
@@ -111,6 +132,7 @@ class PhoneCastController(
     private var mayLoadForSession = false
     private var castButton: WeakReference<MediaRouteButton>? = null
     private var failedUri: String? = null
+    private var lastSentNowPlayingJson: String? = null
 
     private data class PlaybackTarget(val mediaId: String?, val uri: String?)
 
@@ -439,6 +461,17 @@ class PhoneCastController(
     internal fun isOwnedRemoteMedia(client: RemoteMediaClient, info: MediaInfo? = client.mediaInfo): Boolean =
         PhoneCastPolicy.ownsRemoteMedia(info?.customData?.optString(CUSTOM_OWNER))
 
+    internal fun sendNowPlayingUpdate(payload: NowPlayingCastPayload?) {
+        if (!active || !isCasting() || payload == null) return
+        if (payload.stationId != loadedStationId) return
+        val session = attachedSession ?: return
+        if (session.isDisconnected) return
+        val json = payload.toJson()
+        if (json == lastSentNowPlayingJson) return
+        lastSentNowPlayingJson = json
+        runCatching { session.sendMessage(NOW_PLAYING_NAMESPACE, json) }
+    }
+
     private fun remoteInPlayMode(): Boolean = when (remoteClient?.mediaStatus?.playerState) {
         MediaStatus.PLAYER_STATE_PLAYING,
         MediaStatus.PLAYER_STATE_BUFFERING -> true
@@ -616,6 +649,7 @@ class PhoneCastController(
 
         loadedUri = null
         loadedStationId = null
+        lastSentNowPlayingJson = null
         pendingUri = null
         pendingStationId = null
         requestGeneration += 1
@@ -1049,16 +1083,39 @@ class PhoneCastController(
         unconfirmedStop = false
         pendingUri = uri
         pendingStationId = station.id
+        lastSentNowPlayingJson = null
+        val snap = nowPlayingSnapshot()?.takeIf { it.stationId == station.id }
+        val artUrl = listOfNotNull(snap?.artworkUrl, station.logoUrl, station.standbyArtUrl)
+            .firstOrNull(::isSafeHttpsUrl)
         val metadata = MediaMetadata(MediaMetadata.MEDIA_TYPE_MUSIC_TRACK).apply {
-            putString(MediaMetadata.KEY_TITLE, station.name)
-            if (station.genre.isNotBlank()) putString(MediaMetadata.KEY_SUBTITLE, station.genre)
+            putString(MediaMetadata.KEY_TITLE, snap?.title?.takeIf { it.isNotBlank() } ?: station.name)
+            val artist = snap?.artist?.takeIf { it.isNotBlank() } ?: station.genre.takeIf { it.isNotBlank() }
+            if (artist != null) putString(MediaMetadata.KEY_ARTIST, artist)
+            putString(MediaMetadata.KEY_SUBTITLE, station.name)
+            snap?.subtitle?.takeIf { it.isNotBlank() }?.let { putString(MediaMetadata.KEY_ALBUM_TITLE, it) }
+            if (artUrl != null) {
+                runCatching { addImage(WebImage(Uri.parse(artUrl))) }
+            }
+        }
+        val fallbackUrls = JSONArray().apply {
+            station.variants()
+                .map { it.url }
+                .filter { it != uri && isSafeHttpsUrl(it) && PhoneCastPolicy.contentType(it) != null }
+                .distinct()
+                .forEach { put(it) }
+        }
+        val customData = JSONObject()
+            .put(CUSTOM_OWNER, PhoneCastPolicy.OWNER_MARKER)
+            .put(CUSTOM_STATION_ID, station.id)
+            .put(CUSTOM_STATION_NAME, station.name)
+        if (fallbackUrls.length() > 0) {
+            customData.put(CUSTOM_FALLBACK_URLS, fallbackUrls)
         }
         val mediaInfo = MediaInfo.Builder(uri)
             .setStreamType(MediaInfo.STREAM_TYPE_LIVE)
             .setContentType(contentType)
             .setMetadata(metadata)
-            .setCustomData(JSONObject().put(CUSTOM_OWNER, PhoneCastPolicy.OWNER_MARKER)
-                .put(CUSTOM_STATION_ID, station.id))
+            .setCustomData(customData)
             .build()
 
         pendingLease?.close()
@@ -1236,6 +1293,7 @@ class PhoneCastController(
         attachmentGeneration += 1
         loadedUri = null
         loadedStationId = null
+        lastSentNowPlayingJson = null
         failedUri = null
         statusResolvedGeneration = null
         initialLoadAllowedGeneration = null
@@ -1276,10 +1334,16 @@ class PhoneCastController(
     internal companion object {
         const val CUSTOM_OWNER = "app"
         const val CUSTOM_STATION_ID = "stationId"
+        const val CUSTOM_STATION_NAME = "stationName"
+        const val CUSTOM_FALLBACK_URLS = "fallbackUrls"
+        const val NOW_PLAYING_NAMESPACE = "urn:x-cast:com.impostorlabs.streamingradio.nowplaying"
         const val TRANSFER_TTL_MS = 30_000L
         const val STATUS_RETRY_DELAY_MS = 1_000L
         const val STATUS_WATCHDOG_MS = 2_500L
         const val MAX_STATUS_RETRIES = 1
+
+        private fun isSafeHttpsUrl(url: String?): Boolean =
+            !url.isNullOrBlank() && url.trim().startsWith("https://", ignoreCase = true)
 
         private fun defaultDelayedScheduler(): (Long, () -> Unit) -> () -> Unit = { delayMs, task ->
             val handler = Handler(Looper.getMainLooper())

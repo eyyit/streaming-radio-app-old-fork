@@ -437,4 +437,71 @@ class PhoneCastResilienceTest {
         rig.castListener().onDeviceNameChanged()
         rig.statusRequest(client, index = 1)
     }
+
+    @Test
+    fun loadPopulatesArtworkMetadataAndFallbackUrlsInCustomData() {
+        val st = net.mspanc.twinsenradio.data.Station(
+            id = "wwoz",
+            name = "WWOZ 90.7 FM",
+            genre = "Jazz",
+            stream = STREAM,
+            streams = listOf(
+                net.mspanc.twinsenradio.data.StreamVariant(STREAM, "Primary"),
+                net.mspanc.twinsenradio.data.StreamVariant("https://radio.test/backup.mp3", "Backup")
+            ),
+            logoUrl = "https://art.test/wwoz.png"
+        )
+        val rig = Rig(station = st, localPlaying = true)
+        val client = rig.remoteClient()
+        val session = rig.session(client)
+        rig.loadResult(client)
+        `when`(rig.manager.currentCastSession).thenReturn(session)
+        rig.start()
+        rig.listener().onSessionStarted(session, "picked")
+        rig.confirmEmptyReceiver(client)
+
+        val info = rig.loadRequest(client).mediaInfo!!
+        val meta = info.metadata!!
+        assertEquals("WWOZ 90.7 FM", meta.getString(MediaMetadata.KEY_TITLE))
+        assertEquals("WWOZ 90.7 FM", meta.getString(MediaMetadata.KEY_SUBTITLE))
+        assertEquals("Jazz", meta.getString(MediaMetadata.KEY_ARTIST))
+        assertEquals("https://art.test/wwoz.png", meta.images.single().url.toString())
+        val custom = info.customData!!
+        assertEquals(PhoneCastPolicy.OWNER_MARKER, custom.getString("app"))
+        assertEquals("wwoz", custom.getString("stationId"))
+        assertEquals("WWOZ 90.7 FM", custom.getString("stationName"))
+        val fallbacks = custom.getJSONArray("fallbackUrls")
+        assertEquals(1, fallbacks.length())
+        assertEquals("https://radio.test/backup.mp3", fallbacks.getString(0))
+    }
+
+    @Test
+    fun sendNowPlayingUpdateDeduplicatesAndSendsOverCustomNamespace() {
+        val rig = Rig(station = station("one", STREAM), localPlaying = false)
+        val client = rig.remoteClient(initiallyPlaying = true)
+        val session = rig.session(client)
+        `when`(client.mediaInfo).thenReturn(remoteInfo(STREAM, PhoneCastPolicy.OWNER_MARKER, "one"))
+        rig.start(currentSession = session)
+        rig.completeStatus(client, success = true, hasMediaSession = true)
+
+        val payload = PhoneCastController.NowPlayingCastPayload(
+            stationId = "one",
+            stationName = "Station one",
+            title = "So What",
+            artist = "Miles Davis",
+            subtitle = "1959",
+            artworkUrl = "https://art.test/kind-of-blue.jpg"
+        )
+        rig.controller.sendNowPlayingUpdate(payload)
+        rig.controller.sendNowPlayingUpdate(payload) // duplicate must be suppressed
+
+        verify(session, Mockito.times(1)).sendMessage(
+            Mockito.eq(PhoneCastController.NOW_PLAYING_NAMESPACE),
+            Mockito.contains("\"title\":\"So What\"")
+        )
+
+        // Mismatched station must not be sent.
+        rig.controller.sendNowPlayingUpdate(payload.copy(stationId = "other", title = "Other Song"))
+        verify(session, Mockito.times(1)).sendMessage(Mockito.anyString(), Mockito.anyString())
+    }
 }
