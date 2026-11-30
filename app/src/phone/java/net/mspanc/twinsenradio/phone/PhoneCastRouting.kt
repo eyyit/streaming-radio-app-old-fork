@@ -136,13 +136,14 @@ class PhoneCastRouting private constructor(private val context: Context) {
         )
         val artworkUrl = listOfNotNull(
             PlaybackStatusBus.coverArtUrl.value,
+            PlaybackStatusBus.trackInfo.value?.artworkUrl,
             station.logoUrl,
             station.standbyArtUrl
         ).firstOrNull { it.trim().startsWith("https://", ignoreCase = true) }
         val subtitle = listOfNotNull(
+            PlaybackStatusBus.trackInfo.value?.album?.takeIf { it.isNotBlank() },
             PlaybackStatusBus.trackInfo.value?.year?.takeIf { it > 0 }?.toString(),
-            PlaybackStatusBus.trackInfo.value?.label?.takeIf { it.isNotBlank() },
-            PlaybackStatusBus.onAir.value?.title?.takeIf { it.isNotBlank() }
+            PlaybackStatusBus.onAir.value?.name?.takeIf { it.isNotBlank() }
         ).joinToString(" • ").ifBlank { null }
         return PhoneCastController.NowPlayingCastPayload(
             stationId = station.id,

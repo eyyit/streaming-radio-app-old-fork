@@ -43,7 +43,7 @@ class PhoneCastController(
     private val scheduleDelayed: (Long, () -> Unit) -> () -> Unit = defaultDelayedScheduler(),
     private val nowPlayingSnapshot: () -> NowPlayingCastPayload? = { null }
 ) {
-    internal data class NowPlayingCastPayload(
+    data class NowPlayingCastPayload(
         val stationId: String,
         val stationName: String,
         val title: String?,
