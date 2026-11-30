@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "project": "Twinsen Radio independent source candidate",
-  "gitHead": "4855f95490aebfa45f28b101f236041ec5d0aaec",
+  "gitHead": "96d81049697c7f5867b8fbf83191eccb8cdfe4fd",
   "workingTree": "clean",
   "hashAlgorithm": "SHA-256",
   "selfHashExcluded": true,
@@ -932,18 +932,18 @@
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastReceiverDialog.kt",
-      "size": 42801,
-      "sha256": "50eae0caf99488a3b215f00172e1391e2b22b8aaf21f4f91151d20de64f5fefc"
+      "size": 47023,
+      "sha256": "f2d34ec6c90f8f8307f586884c678af8f98afebe0176e63b9267c902b17700b1"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastRouting.kt",
-      "size": 12911,
-      "sha256": "7f8e46e8b888f4830da9b6dbcd94f2c2b8c78caa27b6ba232428199ba0c64e31"
+      "size": 14322,
+      "sha256": "7f9cf624fe9b287331e8d8def9933d3b50b079365f8e78fbd74cae6576402d4d"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastSpeakerState.kt",
-      "size": 6192,
-      "sha256": "14b694deca9cd16bb8bce671cbb6fd94768afb0fe966a378276612d8004352fb"
+      "size": 7205,
+      "sha256": "53478adaa572b20cf0880746e48c03e301b0653f584217f20393d6a92ab463af"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastUi.kt",
@@ -1557,8 +1557,8 @@
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneCastLegacyRouteVolumeTest.kt",
-      "size": 9032,
-      "sha256": "bf5ce0c9636d3d8ff4fef2a8ab73d791699ddd81e88888737671b48fcd1962fc"
+      "size": 11591,
+      "sha256": "366451d6a4524b894c1f506aa373c6d7964a889d0237fa05262d87edddfe9edf"
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneCastMediaKeyServiceTest.kt",
@@ -1592,8 +1592,8 @@
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneCastSpeakerStateTest.kt",
-      "size": 5850,
-      "sha256": "6b77054b2473f4f1b0dd5883327617ae6090eb16610d1b7a3dfdca15e86414ab"
+      "size": 12373,
+      "sha256": "769ff63fb6e7e7761c5434656798e909966f7919f2f5b40639b75444e2020351"
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneDiagnosticLogTest.kt",
