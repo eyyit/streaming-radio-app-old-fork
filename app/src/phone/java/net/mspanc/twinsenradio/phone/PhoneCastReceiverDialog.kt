@@ -612,7 +612,7 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
                     verifiedAxMemberIds.add(selected.id)
                 }
                 // Include member routes so per-speaker volume lookup and MR2 controller verification match.
-                selected.memberRoutes.forEach { member ->
+                selected.selectedRoutesInGroup.forEach { member ->
                     if (verifiedSelectedCast) {
                         verifiedAxMemberIds.add(member.id)
                     }
@@ -877,8 +877,8 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
     }
 
     private fun axRouteToRecord(route: MediaRouter.RouteInfo): PhoneCastSpeakerState.RouteRecord {
-        val members = runCatching { route.memberRoutes }.getOrDefault(emptyList())
-        val isGroup = members.size > 1
+        val members = runCatching { route.selectedRoutesInGroup }.getOrDefault(emptyList())
+        val isGroup = route.isGroup || members.size > 1
         val isTv = route.deviceType == MediaRouter.RouteInfo.DEVICE_TYPE_TV
         val kind = PhoneCastSpeakerState.classifyKind(isGroup, isTv, route.description)
         val variableVol = route.volumeHandling == MediaRouter.RouteInfo.PLAYBACK_VOLUME_VARIABLE && route.volumeMax > 0
@@ -903,7 +903,7 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
             val router = axRouter ?: MediaRouter.getInstance(context)
             val selected = router.selectedRoute ?: return
             if (selected.isDefault) return
-            val target = selected.memberRoutes
+            val target = selected.selectedRoutesInGroup
                 .firstOrNull { PhoneCastSpeakerState.canonicalKey(it.id) == key }
                 ?: selected.takeIf { PhoneCastSpeakerState.canonicalKey(it.id) == key }
             target?.requestSetVolume(value)
