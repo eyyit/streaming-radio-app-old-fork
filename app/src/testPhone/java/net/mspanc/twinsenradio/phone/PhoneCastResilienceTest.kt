@@ -354,6 +354,26 @@ class PhoneCastResilienceTest {
     }
 
     @Test
+    fun reselectingSameStationDuringPendingLoadPreservesPlayIntent() {
+        val rig = Rig(station = station("new", "https://radio.test/new.mp3"), localPlaying = false)
+        val client = rig.remoteClient(initiallyPlaying = true)
+        val session = rig.session(client)
+        val load = rig.loadResult(client)
+        `when`(client.mediaInfo).thenReturn(remoteInfo(STREAM, PhoneCastPolicy.OWNER_MARKER, "old"))
+        rig.start(currentSession = session)
+        rig.selectStationOnCast(client, "new")
+
+        // User taps the same station again while its Cast LOAD is still in flight.
+        rig.controller.onExplicitStationSelection("new")
+        rig.controller.onLocalPlaybackChanged()
+        verify(client, Mockito.times(1)).load(Mockito.any(MediaLoadRequestData::class.java))
+
+        rig.completeLoad(load, success = true)
+        assertTrue("Reselecting same station during pending LOAD must still play on completion", rig.remoteIsPlaying(client))
+        verify(client).play()
+    }
+
+    @Test
     fun statusRequestRetryAndPlayTapDuringOutstandingStatusRequestStartsPlayback() {
         val rig = Rig(station = station("one", STREAM), localPlaying = false)
         val oldClient = rig.remoteClient(initiallyPlaying = true)

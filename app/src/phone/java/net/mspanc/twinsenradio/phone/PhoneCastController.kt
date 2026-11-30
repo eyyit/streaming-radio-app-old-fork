@@ -84,6 +84,7 @@ class PhoneCastController(
     private var pendingLease: PhoneCastHandoffLease? = null
     private var pendingUri: String? = null
     private var pendingStationId: String? = null
+    private var pendingLoadIntentEpoch = 0L
     private var loadedUri: String? = null
     private var loadedStationId: String? = null
     private var correlatedTransition: CorrelatedTransition? = null
@@ -975,7 +976,12 @@ class PhoneCastController(
 
         val shouldLoad = forceReload || requestedChange ||
             (mayLoadForSession && loadedUri == null && (isExplicitOrPickerLoad || hasRecoveryGrant))
-        if (!shouldLoad || (uri == pendingUri && station.id == pendingStationId)) return
+        if (!shouldLoad) return
+        if (uri == pendingUri && station.id == pendingStationId) {
+            // Reusing the in-flight load for a deliberate same-station reselection preserves play intent.
+            pendingLoadIntentEpoch = intentEpoch
+            return
+        }
 
         val variantLabel = station.variants().firstOrNull { it.url == uri }?.label.orEmpty()
         val selectedAudio = local.currentTracks?.groups.orEmpty().firstNotNullOfOrNull { group ->
@@ -1026,13 +1032,13 @@ class PhoneCastController(
         val explicitPlay = explicitPlayRequestedGeneration == attachmentGeneration
         if (explicitPlay) explicitPlayRequestedGeneration = null
 
-        val loadIntentEpoch = intentEpoch
+        pendingLoadIntentEpoch = intentEpoch
         val previousLocalPlaying = localController()?.playWhenReady == true
         val initialLoad = loadedUri == null
         val transferWantsPlay = matchingTransition?.shouldPlay == true
         val autoplay = if (initialLoad) (previousLocalPlaying || transferWantsPlay || explicitPlay) else remoteShouldPlay
         val shouldPlayAfterLoad: (Boolean) -> Boolean = { phoneWantsPlay ->
-            if (intentEpoch != loadIntentEpoch) false
+            if (intentEpoch != pendingLoadIntentEpoch) false
             else if (initialLoad && phoneWantsPlay != previousLocalPlaying) phoneWantsPlay
             else remoteShouldPlay && (!initialLoad || phoneWantsPlay || transferWantsPlay || explicitPlay)
         }
