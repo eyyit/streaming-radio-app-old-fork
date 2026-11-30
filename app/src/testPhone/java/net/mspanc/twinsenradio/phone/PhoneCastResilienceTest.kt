@@ -507,6 +507,7 @@ class PhoneCastResilienceTest {
 
     @Test
     fun sessionStartFailedSurfacesErrorCodeMessage() {
+        PhoneDiagnosticLog.clearForTest()
         val rig = Rig(station = station("one", STREAM), localPlaying = false)
         val client = rig.remoteClient()
         val session = rig.session(client)
@@ -514,5 +515,6 @@ class PhoneCastResilienceTest {
 
         rig.listener().onSessionStartFailed(session, 2004)
         assertTrue(rig.messages.any { "2004" in it })
+        assertTrue(PhoneDiagnosticLog.snapshotEvents().any { "onSessionStartFailed" in it && "2004" in it })
     }
 }

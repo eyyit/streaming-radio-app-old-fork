@@ -19,8 +19,10 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.util.UnstableApi
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import kotlinx.coroutines.launch
 import net.mspanc.twinsenradio.R
 import net.mspanc.twinsenradio.data.AppearanceTheme
 import net.mspanc.twinsenradio.data.BufferProfile
@@ -122,6 +124,35 @@ class PhoneSettingsActivity : AppCompatActivity() {
             showPrivacyPolicy()
         }
         content.addView(PhoneUi.divider(this))
+        addPreferenceRow(content, R.string.phone_settings_share_logs) {
+            shareDiagnosticLogs()
+        }
+        content.addView(PhoneUi.divider(this))
+    }
+
+    private fun shareDiagnosticLogs() {
+        lifecycleScope.launch {
+            val report = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                PhoneDiagnosticLog.buildReport(this@PhoneSettingsActivity)
+            }
+            runCatching {
+                val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Streaming Radio Logs", report))
+            }
+            android.widget.Toast.makeText(
+                this@PhoneSettingsActivity,
+                "Diagnostic logs copied to clipboard",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+            val share = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(android.content.Intent.EXTRA_SUBJECT, "Streaming Radio diagnostic logs")
+                putExtra(android.content.Intent.EXTRA_TEXT, report)
+            }
+            runCatching {
+                startActivity(android.content.Intent.createChooser(share, getString(R.string.phone_settings_share_logs)))
+            }
+        }
     }
 
     private fun addPreferenceRow(parent: LinearLayout, label: Int, action: () -> Unit) {

@@ -13,6 +13,7 @@
     <string name="phone_settings_enable_most_listened_summary">Adds Most listened to Play mode. Applies to All stations and Favorites.</string>
     <string name="phone_settings_buffer">Playback buffer</string>
     <string name="phone_settings_playlists">Playlists</string>
+    <string name="phone_settings_share_logs">Share diagnostic logs</string>
     <string name="phone_settings_buffer_small">Small\nStarts in about 1s, 20s reserve</string>
     <string name="phone_settings_buffer_medium">Medium\nStarts in about 2s, 45s reserve</string>
     <string name="phone_settings_buffer_large">Large\nStarts in about 4s, 120s reserve</string>

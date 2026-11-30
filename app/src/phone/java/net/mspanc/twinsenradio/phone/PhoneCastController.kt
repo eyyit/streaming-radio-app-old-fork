@@ -173,19 +173,32 @@ class PhoneCastController(
     }
 
     private val sessionListener = object : SessionManagerListener<CastSession> {
-        override fun onSessionStarting(session: CastSession) = Unit
-        override fun onSessionStarted(session: CastSession, sessionId: String) =
+        override fun onSessionStarting(session: CastSession) {
+            PhoneDiagnosticLog.record("Cast", "onSessionStarting device=${session.castDevice?.friendlyName}")
+        }
+        override fun onSessionStarted(session: CastSession, sessionId: String) {
+            PhoneDiagnosticLog.record("Cast", "onSessionStarted device=${session.castDevice?.friendlyName} id=$sessionId")
             attach(session, authSource = LoadAuthSource.USER_SELECTED_RECEIVER)
+        }
         override fun onSessionStartFailed(session: CastSession, error: Int) {
+            PhoneDiagnosticLog.record("Cast", "onSessionStartFailed device=${session.castDevice?.friendlyName} error=$error")
             android.util.Log.w("PhoneCastController", "Cast session start failed: code=$error")
             if (attachedSession != null && session !== attachedSession) return
             clearRemote()
             onMessage("Could not connect to Cast device (error $error).")
         }
-        override fun onSessionEnding(session: CastSession) = Unit
-        override fun onSessionEnded(session: CastSession, error: Int) = endSession(session)
-        override fun onSessionResuming(session: CastSession, sessionId: String) = Unit
+        override fun onSessionEnding(session: CastSession) {
+            PhoneDiagnosticLog.record("Cast", "onSessionEnding device=${session.castDevice?.friendlyName}")
+        }
+        override fun onSessionEnded(session: CastSession, error: Int) {
+            PhoneDiagnosticLog.record("Cast", "onSessionEnded device=${session.castDevice?.friendlyName} error=$error")
+            endSession(session)
+        }
+        override fun onSessionResuming(session: CastSession, sessionId: String) {
+            PhoneDiagnosticLog.record("Cast", "onSessionResuming id=$sessionId")
+        }
         override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
+            PhoneDiagnosticLog.record("Cast", "onSessionResumed device=${session.castDevice?.friendlyName} wasSuspended=$wasSuspended")
             val transition = freshCorrelatedTransition()
             val authSource = if (transition != null &&
                 (wasSuspended || transition.allowResumeInitialLoad)
@@ -193,10 +206,13 @@ class PhoneCastController(
             attach(session, authSource = authSource)
         }
         override fun onSessionResumeFailed(session: CastSession, error: Int) {
+            PhoneDiagnosticLog.record("Cast", "onSessionResumeFailed error=$error")
             if (attachedSession != null && session !== attachedSession) return
             clearRemote()
+            onMessage("Could not resume Cast session (error $error).")
         }
         override fun onSessionSuspended(session: CastSession, reason: Int) {
+            PhoneDiagnosticLog.record("Cast", "onSessionSuspended reason=$reason")
             if (!active) return
             if (attachedSession != null && session !== attachedSession) return
             captureCorrelatedTransition(allowResumeInitialLoad = true)
