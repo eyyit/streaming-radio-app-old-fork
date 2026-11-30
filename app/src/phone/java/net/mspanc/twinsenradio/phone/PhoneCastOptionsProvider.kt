@@ -1,17 +1,16 @@
 package net.mspanc.twinsenradio.phone
 
 import android.content.Context
-import com.google.android.gms.cast.CastMediaControlIntent
 import com.google.android.gms.cast.framework.CastOptions
 import com.google.android.gms.cast.framework.OptionsProvider
 import com.google.android.gms.cast.framework.SessionProvider
 import com.google.android.gms.cast.framework.media.CastMediaOptions
 
-/** Uses Google's hosted Default Media Receiver; it needs no app registration. */
+/** Uses Streaming Radio's registered Cast-for-Audio Web Receiver for Stream Expansion support. */
 class PhoneCastOptionsProvider : OptionsProvider {
     override fun getCastOptions(context: Context): CastOptions =
         CastOptions.Builder()
-            .setReceiverApplicationId(CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID)
+            .setReceiverApplicationId(RECEIVER_APPLICATION_ID)
             // Android system volume needs the selected Cast routing session.
             .setSessionTransferEnabled(true)
             // Some system switchers move visually without changing receiver volume.
@@ -26,4 +25,8 @@ class PhoneCastOptionsProvider : OptionsProvider {
             .build()
 
     override fun getAdditionalSessionProviders(context: Context): List<SessionProvider>? = null
+
+    internal companion object {
+        const val RECEIVER_APPLICATION_ID = "28AA4D37"
+    }
 }
