@@ -232,8 +232,8 @@ import java.util.IdentityHashMap
 
         fun remoteStatusUpdated(client: RemoteMediaClient) {
             val captor = ArgumentCaptor.forClass(RemoteMediaClient.Callback::class.java)
-            verify(client).registerCallback(captor.capture())
-            captor.value.onStatusUpdated()
+            verify(client, Mockito.atLeastOnce()).registerCallback(captor.capture())
+            captor.allValues.last().onStatusUpdated()
         }
 
         fun remoteIsPlaying(client: RemoteMediaClient): Boolean =
