@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "project": "Twinsen Radio independent source candidate",
-  "gitHead": "f5b79ac95673d52113500abd1e1c79dc54de5144",
+  "gitHead": "a6a666207bee86040e972d3501413f93d5d01eb5",
   "workingTree": "clean",
   "hashAlgorithm": "SHA-256",
   "selfHashExcluded": true,
@@ -912,8 +912,8 @@
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastMetadataPoller.kt",
-      "size": 20812,
-      "sha256": "581eb02b5d9b88aec9521b49be3145b1ac33e06eea356c1ae4dc51b6f3d3c15e"
+      "size": 21390,
+      "sha256": "fcb8004c11382f29f071c5fd8d3489060a40648bab00bfbc96fb9fd1fa8aa5dd"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastNativeSession.kt",
@@ -937,8 +937,8 @@
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastRouting.kt",
-      "size": 12247,
-      "sha256": "f492ba3c35f6a15c8de726dd94b1ad85b8d3c4e79aa77a725dce98249767be43"
+      "size": 12386,
+      "sha256": "b8ca5d1941165290d67478d2c778e973cb1372cc05c141758987142bbc7cc0b6"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastUi.kt",
@@ -972,8 +972,8 @@
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhonePlaybackActivity.kt",
-      "size": 42357,
-      "sha256": "aaf541d8fccca9bf53b9541c116f1d92726169676fcd4b226fa173460074c727"
+      "size": 42489,
+      "sha256": "67ab0e79fbc51c5cc6a6bc5e181c9d1919f1239a16595d8eb6c800250dd07957"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhonePlayerActivity.kt",
@@ -1552,8 +1552,8 @@
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneCastResilienceTest.kt",
-      "size": 35748,
-      "sha256": "763db7a1455be61680213e68a01becb0e4da94a97b495ed2756a9f085608800f"
+      "size": 37162,
+      "sha256": "c1992bfcd6ff567ab98ba106dcd91e66fd7c15aefa7c7cdbefc24fb28b7af05e"
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneDiagnosticLogTest.kt",
