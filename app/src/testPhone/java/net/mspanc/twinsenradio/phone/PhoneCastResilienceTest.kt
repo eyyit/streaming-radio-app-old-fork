@@ -504,4 +504,15 @@ class PhoneCastResilienceTest {
         rig.controller.sendNowPlayingUpdate(payload.copy(stationId = "other", title = "Other Song"))
         verify(session, Mockito.times(1)).sendMessage(Mockito.anyString(), Mockito.anyString())
     }
+
+    @Test
+    fun sessionStartFailedSurfacesErrorCodeMessage() {
+        val rig = Rig(station = station("one", STREAM), localPlaying = false)
+        val client = rig.remoteClient()
+        val session = rig.session(client)
+        rig.start()
+
+        rig.listener().onSessionStartFailed(session, 2004)
+        assertTrue(rig.messages.any { "2004" in it })
+    }
 }

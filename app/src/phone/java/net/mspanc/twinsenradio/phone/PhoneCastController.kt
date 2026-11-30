@@ -177,8 +177,10 @@ class PhoneCastController(
         override fun onSessionStarted(session: CastSession, sessionId: String) =
             attach(session, authSource = LoadAuthSource.USER_SELECTED_RECEIVER)
         override fun onSessionStartFailed(session: CastSession, error: Int) {
+            android.util.Log.w("PhoneCastController", "Cast session start failed: code=$error")
             if (attachedSession != null && session !== attachedSession) return
             clearRemote()
+            onMessage("Could not connect to Cast device (error $error).")
         }
         override fun onSessionEnding(session: CastSession) = Unit
         override fun onSessionEnded(session: CastSession, error: Int) = endSession(session)
