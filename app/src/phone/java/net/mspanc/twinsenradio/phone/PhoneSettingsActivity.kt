@@ -132,8 +132,9 @@ class PhoneSettingsActivity : AppCompatActivity() {
 
     private fun shareDiagnosticLogs() {
         lifecycleScope.launch {
+            val castSummary = PhoneDiagnosticLog.captureCastSummary(this@PhoneSettingsActivity)
             val report = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                PhoneDiagnosticLog.buildReport(this@PhoneSettingsActivity)
+                PhoneDiagnosticLog.buildReport(this@PhoneSettingsActivity, castSummary)
             }
             runCatching {
                 val clipboard = getSystemService(android.content.ClipboardManager::class.java)

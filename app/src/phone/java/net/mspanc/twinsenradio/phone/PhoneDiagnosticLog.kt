@@ -33,14 +33,11 @@ internal object PhoneDiagnosticLog {
         events.clear()
     }
 
+    /** Must be called on the main thread because CastContext.getSharedInstance requires it. */
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    fun buildReport(context: Context): String {
+    fun captureCastSummary(context: Context): String {
         val app = context.applicationContext
         val sb = StringBuilder()
-        sb.appendLine("=== Streaming Radio Diagnostic Log ===")
-        sb.appendLine("Version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
-        sb.appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, SDK ${Build.VERSION.SDK_INT})")
-        sb.appendLine("Cast Receiver App ID: ${PhoneCastOptionsProvider.RECEIVER_APPLICATION_ID}")
         runCatching {
             val castCtx = CastContext.getSharedInstance(app)
             val session = castCtx.sessionManager.currentCastSession
@@ -62,6 +59,19 @@ internal object PhoneDiagnosticLog {
                     "canRetryCast=${routing?.controller?.canRetryCast()}"
             )
         }
+        return sb.toString().trimEnd()
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun buildReport(context: Context, mainThreadCastSummary: String? = null): String {
+        val app = context.applicationContext
+        val sb = StringBuilder()
+        sb.appendLine("=== Streaming Radio Diagnostic Log ===")
+        sb.appendLine("Version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+        sb.appendLine("Device: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, SDK ${Build.VERSION.SDK_INT})")
+        sb.appendLine("Cast Receiver App ID: ${PhoneCastOptionsProvider.RECEIVER_APPLICATION_ID}")
+        val castSummary = mainThreadCastSummary ?: captureCastSummary(app)
+        if (castSummary.isNotBlank()) sb.appendLine(castSummary)
         runCatching {
             val prefs = Prefs(app)
             val repo = StationRepository.get(app)

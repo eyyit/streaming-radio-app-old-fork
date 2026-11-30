@@ -51,6 +51,12 @@ class PhoneCastRouting private constructor(private val context: Context) {
         nowMs = { android.os.SystemClock.elapsedRealtime() }
     )
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val castMetadataPoller = PhoneCastMetadataPoller(context, scope) {
+        if (controller.isCasting()) {
+            controller.sendNowPlayingUpdate(nowPlayingPayload())
+        }
+        listeners.toList().forEach { it() }
+    }
     val controller = PhoneCastController(
         activity = context,
         localController = { local },
@@ -145,22 +151,36 @@ class PhoneCastRouting private constructor(private val context: Context) {
             PlaybackStatusBus.trackInfo.value?.year?.takeIf { it > 0 }?.toString(),
             PlaybackStatusBus.onAir.value?.name?.takeIf { it.isNotBlank() }
         ).joinToString(" • ").ifBlank { null }
+        val loadedUri = controller.activeLoadedUri()
+        val variant = loadedUri?.let { u -> station.variants().firstOrNull { it.url == u } }
+        val streamQuality = PlaybackStatusBus.quality.value?.technicalLabel()?.takeIf { it.isNotBlank() }
+            ?: castMetadataPoller.latestQualityLabel
+            ?: PhoneCastMetadataPoller.formatQuality(
+                PhoneCastMetadataPoller.codecFromContentType(
+                    loadedUri?.let { PhoneCastPolicy.contentType(it, variant?.label.orEmpty()) }
+                ),
+                variant?.kbps ?: 0
+            )
         return PhoneCastController.NowPlayingCastPayload(
             stationId = station.id,
             stationName = station.name,
             title = text.title.ifBlank { station.name },
             artist = text.artist.ifBlank { station.genre.ifBlank { null } },
             subtitle = subtitle,
-            artworkUrl = artworkUrl
+            artworkUrl = artworkUrl,
+            streamQuality = streamQuality
         )
     }
 
     private fun changed() {
         native.sync()
+        val castingAndPlaying = controller.isCasting() && controller.isRemotePlaying()
+        val castStation = controller.activeLoadedStationId()?.let(repo::byId)
+        castMetadataPoller.sync(castingAndPlaying, castStation, controller.activeLoadedUri())
         if (controller.isCasting()) {
             controller.sendNowPlayingUpdate(nowPlayingPayload())
         }
-        val castStationId = if (controller.isCasting() && controller.isRemotePlaying()) {
+        val castStationId = if (castingAndPlaying) {
             displaySnapshot()?.stationId
         } else null
         listeningTracker.update(castStationId)

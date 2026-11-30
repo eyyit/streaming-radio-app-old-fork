@@ -49,7 +49,8 @@ class PhoneCastController(
         val title: String?,
         val artist: String?,
         val subtitle: String?,
-        val artworkUrl: String?
+        val artworkUrl: String?,
+        val streamQuality: String? = null
     ) {
         fun toJson(): String = JSONObject().apply {
             put("stationId", stationId)
@@ -57,6 +58,7 @@ class PhoneCastController(
             put("title", title?.takeIf { it.isNotBlank() } ?: stationName)
             put("artist", artist.orEmpty())
             put("subtitle", subtitle.orEmpty())
+            put("streamQuality", streamQuality.orEmpty())
             put("artworkUrl", artworkUrl?.takeIf(::isSafeHttpsUrl).orEmpty())
         }.toString()
     }
@@ -460,6 +462,10 @@ class PhoneCastController(
     }
 
     fun isCasting(): Boolean = remoteClient != null && loadedUri != null
+
+    internal fun activeLoadedUri(): String? = loadedUri
+
+    internal fun activeLoadedStationId(): String? = loadedStationId
 
     /** True when connected to an empty/owned receiver after a failed Cast load so UI Play can retry. */
     fun canRetryCast(): Boolean {
@@ -1126,6 +1132,14 @@ class PhoneCastController(
             .put(CUSTOM_OWNER, PhoneCastPolicy.OWNER_MARKER)
             .put(CUSTOM_STATION_ID, station.id)
             .put(CUSTOM_STATION_NAME, station.name)
+        val quality = snap?.streamQuality?.takeIf { it.isNotBlank() }
+            ?: PhoneCastMetadataPoller.formatQuality(
+                PhoneCastMetadataPoller.codecFromContentType(contentType),
+                station.variants().firstOrNull { it.url == uri }?.kbps ?: 0
+            )
+        if (!quality.isNullOrBlank()) {
+            customData.put(CUSTOM_STREAM_QUALITY, quality)
+        }
         if (fallbackUrls.length() > 0) {
             customData.put(CUSTOM_FALLBACK_URLS, fallbackUrls)
         }
@@ -1353,6 +1367,7 @@ class PhoneCastController(
         const val CUSTOM_OWNER = "app"
         const val CUSTOM_STATION_ID = "stationId"
         const val CUSTOM_STATION_NAME = "stationName"
+        const val CUSTOM_STREAM_QUALITY = "streamQuality"
         const val CUSTOM_FALLBACK_URLS = "fallbackUrls"
         const val NOW_PLAYING_NAMESPACE = "urn:x-cast:com.impostorlabs.streamingradio.nowplaying"
         const val TRANSFER_TTL_MS = 30_000L

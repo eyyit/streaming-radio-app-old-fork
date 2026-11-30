@@ -517,4 +517,50 @@ class PhoneCastResilienceTest {
         assertTrue(rig.messages.any { "2004" in it })
         assertTrue(PhoneDiagnosticLog.snapshotEvents().any { "onSessionStartFailed" in it && "2004" in it })
     }
+
+    @Test
+    fun metadataPollerParsesIcyFramesAndFormatsQuality() {
+        assertEquals(
+            "Miles Davis - So What",
+            PhoneCastMetadataPoller.parseStreamTitle("StreamTitle='Miles Davis - So What';StreamUrl='';")
+        )
+        assertEquals(
+            "MP3 · 128 kbps",
+            PhoneCastMetadataPoller.formatQuality(
+                PhoneCastMetadataPoller.codecFromContentType("audio/mpeg; charset=utf-8"),
+                128
+            )
+        )
+        assertEquals(
+            "AAC+",
+            PhoneCastMetadataPoller.formatQuality(
+                PhoneCastMetadataPoller.codecFromContentType("audio/aacp"),
+                0
+            )
+        )
+        val audioBytes = ByteArray(16) { 0x55 }
+        val metaText = "StreamTitle='Bill Evans - Waltz for Debby';"
+        val paddedLen = ((metaText.length + 15) / 16) * 16
+        val metaBlock = metaText.toByteArray(Charsets.UTF_8).copyOf(paddedLen)
+        val stream = java.io.ByteArrayInputStream(audioBytes + byteArrayOf((paddedLen / 16).toByte()) + metaBlock)
+        assertEquals(
+            "Bill Evans - Waltz for Debby",
+            PhoneCastMetadataPoller.readFirstIcyTitle(stream, 16)
+        )
+    }
+
+    @Test
+    fun nowPlayingPayloadIncludesStreamQuality() {
+        val payload = PhoneCastController.NowPlayingCastPayload(
+            stationId = "one",
+            stationName = "Station one",
+            title = "So What",
+            artist = "Miles Davis",
+            subtitle = "1959",
+            artworkUrl = "https://art.test/kind-of-blue.jpg",
+            streamQuality = "AAC · 192 kbps"
+        )
+        val json = org.json.JSONObject(payload.toJson())
+        assertEquals("AAC · 192 kbps", json.getString("streamQuality"))
+    }
 }

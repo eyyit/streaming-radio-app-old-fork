@@ -124,6 +124,27 @@
       flex-wrap: wrap;
     }
 
+    .meta-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin-top: 2px;
+    }
+
+    .quality-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 12px;
+      border-radius: 999px;
+      background: rgba(79, 156, 249, 0.16);
+      border: 1px solid rgba(79, 156, 249, 0.32);
+      font-size: clamp(12px, 1.55vmin, 17px);
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: var(--muted);
+    }
+
     .pill {
       display: inline-flex;
       align-items: center;
@@ -167,9 +188,10 @@
     }
 
     .station-name {
-      font-size: clamp(16px, 2.2vmin, 26px);
-      font-weight: 600;
-      color: var(--muted);
+      font-size: clamp(18px, 2.4vmin, 28px);
+      font-weight: 700;
+      color: var(--text);
+      opacity: 0.92;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -277,6 +299,9 @@
       <h1 id="trackTitle" class="title">Streaming Radio</h1>
       <p id="trackArtist" class="artist"></p>
       <p id="trackSubtitle" class="subtitle"></p>
+      <div class="meta-row">
+        <span id="streamQuality" class="quality-pill" style="display:none"></span>
+      </div>
       <div class="controls">
         <button id="toggleBtn" class="touch-btn" type="button">Pause</button>
       </div>
@@ -297,6 +322,7 @@
       const trackTitleEl = typeof document !== "undefined" ? document.getElementById("trackTitle") : null;
       const trackArtistEl = typeof document !== "undefined" ? document.getElementById("trackArtist") : null;
       const trackSubtitleEl = typeof document !== "undefined" ? document.getElementById("trackSubtitle") : null;
+      const streamQualityEl = typeof document !== "undefined" ? document.getElementById("streamQuality") : null;
       const toggleBtnEl = typeof document !== "undefined" ? document.getElementById("toggleBtn") : null;
 
       let lastLoadRequest = null;
@@ -361,6 +387,11 @@
           trackSubtitleEl.textContent = subtitle;
           trackSubtitleEl.style.display = subtitle ? "" : "none";
         }
+        if (streamQualityEl && Object.prototype.hasOwnProperty.call(data, "streamQuality")) {
+          const quality = typeof data.streamQuality === "string" ? data.streamQuality.trim() : "";
+          streamQualityEl.textContent = quality;
+          streamQualityEl.style.display = quality ? "inline-flex" : "none";
+        }
         if (Object.prototype.hasOwnProperty.call(data, "artworkUrl")) {
           setArtwork(data.artworkUrl);
         }
@@ -407,10 +438,16 @@
       const options = new cast.framework.CastReceiverOptions();
       options.disableIdleTimeout = false;
       options.touchScreenOptimizedApp = true;
+      if (cast.framework.system && cast.framework.system.MessageType) {
+        options.customNamespaces = {};
+        options.customNamespaces[NAMESPACE] = cast.framework.system.MessageType.JSON;
+      }
       options.supportedCommands =
-        cast.framework.messages.Command.PAUSE |
-        cast.framework.messages.Command.STREAM_VOLUME |
-        cast.framework.messages.Command.STREAM_MUTE;
+        (cast.framework.messages.Command.ALL_BASIC_MEDIA ||
+          (cast.framework.messages.Command.PAUSE |
+            cast.framework.messages.Command.STREAM_VOLUME |
+            cast.framework.messages.Command.STREAM_MUTE)) |
+        (cast.framework.messages.Command.STREAM_TRANSFER || 0);
 
       if (toggleBtnEl) {
         toggleBtnEl.addEventListener("click", function () {
@@ -451,6 +488,7 @@
               title: meta.title || custom.stationName || "Streaming Radio",
               artist: meta.artist || "",
               subtitle: meta.albumName || "",
+              streamQuality: custom.streamQuality || "",
               artworkUrl: firstImg
             });
             setStatus("buffering", "Connecting");
