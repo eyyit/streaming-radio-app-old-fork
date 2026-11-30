@@ -272,6 +272,15 @@
         justify-content: center;
       }
     }
+
+    /* Disable heavy GPU blur, backdrop images, and animations on displayless audio-only speakers (GC4A) */
+    body.headless-audio .backdrop,
+    body.headless-audio .scrim,
+    body.headless-audio .stage {
+      display: none !important;
+      filter: none !important;
+      animation: none !important;
+    }
   </style>
 </head>
 <body>
@@ -338,6 +347,31 @@
       let loadGeneration = 0;
       let currentStationId = "";
       let currentArtworkUrl = "";
+      let headlessAudio = false;
+
+      function applyDeviceMode(ctx) {
+        try {
+          const caps = ctx && ctx.getDeviceCapabilities && ctx.getDeviceCapabilities();
+          const key = cast.framework.system &&
+            cast.framework.system.DeviceCapabilities &&
+            cast.framework.system.DeviceCapabilities.DISPLAY_SUPPORTED;
+          if (caps && key && caps[key] === false) {
+            headlessAudio = true;
+            if (typeof document !== "undefined" && document.body && document.body.classList) {
+              document.body.classList.add("headless-audio");
+            }
+            if (artImgEl) {
+              artImgEl.removeAttribute("src");
+              artImgEl.classList.remove("visible");
+            }
+            if (backdropEl) {
+              backdropEl.style.backgroundImage = "";
+            }
+          }
+        } catch (_e) {
+          // Keep default visual mode if capabilities are unavailable.
+        }
+      }
 
       function isSafeHttpsUrl(url) {
         return typeof url === "string" && /^https:\/\/[^\s"'<>]+$/i.test(url.trim());
@@ -356,6 +390,7 @@
       }
 
       function setArtwork(url) {
+        if (headlessAudio) return;
         const clean = isSafeHttpsUrl(url) ? url.trim() : "";
         if (clean === currentArtworkUrl) return;
         currentArtworkUrl = clean;
@@ -378,7 +413,7 @@
       }
 
       function renderDisplay(data) {
-        if (!data) return;
+        if (!data || headlessAudio) return;
         const stationName = data.stationName || "Streaming Radio";
         const title = data.title || stationName;
         const artist = data.artist || "";
@@ -714,6 +749,14 @@
           }
         });
       }
+
+      if (context.addEventListener && cast.framework.system && cast.framework.system.EventType &&
+          cast.framework.system.EventType.READY) {
+        context.addEventListener(cast.framework.system.EventType.READY, function () {
+          applyDeviceMode(context);
+        });
+      }
+      applyDeviceMode(context);
 
       context.start(options);
     })();

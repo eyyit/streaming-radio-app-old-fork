@@ -235,6 +235,19 @@ class PhoneCastRouting private constructor(private val context: Context) {
     }
 
     fun notification(): Notification = native.notification()
+    internal fun nowPlayingSummary(): PhoneCastController.NowPlayingCastPayload? = nowPlayingPayload()
+    internal fun playLocallyFromCast() {
+        controller.onUserEndedCast()
+        runCatching {
+            com.google.android.gms.cast.framework.CastContext.getSharedInstance(context)
+                .sessionManager.endCurrentSession(true)
+        }
+        local?.let { player ->
+            if (player.currentMediaItem != null && !player.playWhenReady) {
+                player.play()
+            }
+        }
+    }
     internal fun displaySnapshot(): PhoneCastNativeSession.DisplaySnapshot? {
         val snapshot = native.displaySnapshot() ?: return null
         val pendingId = controller.pendingTargetStationId() ?: return snapshot
