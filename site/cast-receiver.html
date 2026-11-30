@@ -345,6 +345,7 @@
       let retryToken = 0;
       let sustainedPlayingTimer = null;
       let loadGeneration = 0;
+      let artworkGeneration = 0;
       let currentStationId = "";
       let currentArtworkUrl = "";
       let headlessAudio = false;
@@ -357,10 +358,14 @@
             cast.framework.system.DeviceCapabilities.DISPLAY_SUPPORTED;
           if (caps && key && caps[key] === false) {
             headlessAudio = true;
+            artworkGeneration += 1;
+            currentArtworkUrl = "";
             if (typeof document !== "undefined" && document.body && document.body.classList) {
               document.body.classList.add("headless-audio");
             }
             if (artImgEl) {
+              artImgEl.onload = null;
+              artImgEl.onerror = null;
               artImgEl.removeAttribute("src");
               artImgEl.classList.remove("visible");
             }
@@ -394,18 +399,23 @@
         const clean = isSafeHttpsUrl(url) ? url.trim() : "";
         if (clean === currentArtworkUrl) return;
         currentArtworkUrl = clean;
+        const gen = ++artworkGeneration;
         if (!artImgEl || !backdropEl) return;
         if (!clean) {
+          artImgEl.onload = null;
+          artImgEl.onerror = null;
           artImgEl.classList.remove("visible");
           artImgEl.removeAttribute("src");
           backdropEl.style.backgroundImage = "";
           return;
         }
         artImgEl.onload = function () {
+          if (headlessAudio || gen !== artworkGeneration) return;
           artImgEl.classList.add("visible");
           backdropEl.style.backgroundImage = 'url("' + clean.replace(/"/g, "%22") + '")';
         };
         artImgEl.onerror = function () {
+          if (headlessAudio || gen !== artworkGeneration) return;
           artImgEl.classList.remove("visible");
           backdropEl.style.backgroundImage = "";
         };

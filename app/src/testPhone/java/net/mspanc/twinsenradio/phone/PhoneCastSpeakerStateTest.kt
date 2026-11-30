@@ -1,10 +1,26 @@
 package net.mspanc.twinsenradio.phone
 
+import android.app.Application
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import net.mspanc.twinsenradio.data.Station
+import net.mspanc.twinsenradio.playback.RadioService
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.mockito.ArgumentCaptor
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.`when`
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(manifest = Config.NONE, sdk = [28], application = Application::class)
 class PhoneCastSpeakerStateTest {
 
     @Test
@@ -86,6 +102,86 @@ class PhoneCastSpeakerStateTest {
     }
 
     @Test
+    fun preservesTwoDistinctDevicesWithIdenticalDisplayNames() {
+        val snap = PhoneCastSpeakerState.build(
+            selectedMr2 = listOf(
+                PhoneCastSpeakerState.RouteRecord(
+                    id = "com.google.android.gms/.cast:bedroom-a",
+                    name = "Bedroom Speaker",
+                    kind = PhoneCastSpeakerState.SpeakerKind.SPEAKER
+                )
+            ),
+            deselectableIds = emptySet(),
+            selectableMr2 = emptyList(),
+            discoveredAx = listOf(
+                PhoneCastSpeakerState.RouteRecord(
+                    id = "ax:bedroom-a",
+                    name = "Bedroom Speaker",
+                    kind = PhoneCastSpeakerState.SpeakerKind.SPEAKER
+                ),
+                PhoneCastSpeakerState.RouteRecord(
+                    id = "ax:bedroom-b",
+                    name = "Bedroom Speaker",
+                    kind = PhoneCastSpeakerState.SpeakerKind.SPEAKER
+                )
+            ),
+            selectedAxId = "ax:bedroom-a",
+            fallbackActiveName = "Bedroom Speaker",
+            fallbackActiveId = "bedroom-a"
+        )
+        assertEquals(1, snap.activeSpeakers.size)
+        assertEquals(1, snap.availableSpeakers.size)
+        assertEquals("ax:bedroom-b", snap.availableSpeakers.single().id)
+        assertEquals("Bedroom Speaker", snap.availableSpeakers.single().name)
+    }
+
+    @Test
+    fun mr2ControllerMatchingRejectsAmbiguousOrUnrelatedControllers() {
+        val c1 = PhoneCastSpeakerState.Mr2ControllerCandidate(
+            controllerId = "ctrl-other",
+            selectedRouteIds = listOf("com.other.app/provider:dev-x")
+        )
+        val c2 = PhoneCastSpeakerState.Mr2ControllerCandidate(
+            controllerId = "ctrl-cast",
+            selectedRouteIds = listOf("com.google.android.gms/.cast:east1")
+        )
+        // Mismatched deviceId and no verified AX member match returns null (never picks unrelated ctrl-other).
+        assertNull(
+            PhoneCastSpeakerState.matchMr2ControllerId(
+                candidates = listOf(c1, c2),
+                castDeviceId = "unknown-id",
+                verifiedAxMemberIds = emptySet()
+            )
+        )
+        // Exact deviceId matches ctrl-cast cleanly.
+        assertEquals(
+            "ctrl-cast",
+            PhoneCastSpeakerState.matchMr2ControllerId(
+                candidates = listOf(c1, c2),
+                castDeviceId = "east1",
+                verifiedAxMemberIds = emptySet()
+            )
+        )
+        // Verified AX Cast member ID matches ctrl-cast even when group deviceId differs.
+        assertEquals(
+            "ctrl-cast",
+            PhoneCastSpeakerState.matchMr2ControllerId(
+                candidates = listOf(c1, c2),
+                castDeviceId = "group-virtual-id",
+                verifiedAxMemberIds = setOf("ax:east1")
+            )
+        )
+        // Non-Cast provider is never matched via AX fallback.
+        assertNull(
+            PhoneCastSpeakerState.matchMr2ControllerId(
+                candidates = listOf(c1),
+                castDeviceId = "group-virtual-id",
+                verifiedAxMemberIds = setOf("ax:dev-x")
+            )
+        )
+    }
+
+    @Test
     fun fallsBackToSelectedAxOrCastDeviceWhenMr2Unavailable() {
         val axDiscovered = listOf(
             PhoneCastSpeakerState.RouteRecord(
@@ -116,6 +212,69 @@ class PhoneCastSpeakerStateTest {
         assertEquals(1, snap.availableSpeakers.size)
         assertEquals("Family Room Display", snap.availableSpeakers.single().name)
         assertFalse(snap.availableSpeakers.single().canAddToGroup)
+    }
+
+    @Test
+    fun handoffToLocalPlayerPreparesRemoteStationWhenLocalHasDifferentOrEmptyQueue() {
+        val stationB = Station(
+            id = "station-b",
+            name = "Station B",
+            genre = "Jazz",
+            stream = "https://radio.test/b.mp3"
+        )
+        // Case 1: local has station A while receiver played station B -> sets station B, prepares, plays.
+        val playerWithA = mock(Player::class.java)
+        `when`(playerWithA.currentMediaItem).thenReturn(
+            MediaItem.Builder().setMediaId(Station.contextualMediaId("station:station-a", RadioService.NODE_ALL)).build()
+        )
+        var userEndedCount = 0
+        var endedCast = false
+        val ok1 = PhoneCastRouting.handoffToLocalPlayer(
+            targetStation = stationB,
+            player = playerWithA,
+            browseParent = RadioService.NODE_ALL,
+            markUserEndedCast = { userEndedCount++ },
+            endCastSession = { endedCast = true }
+        )
+        assertTrue(ok1)
+        assertEquals(1, userEndedCount)
+        assertTrue(endedCast)
+        val itemCaptor = ArgumentCaptor.forClass(MediaItem::class.java)
+        verify(playerWithA).setMediaItem(itemCaptor.capture())
+        assertEquals("station-b", Station.idFromMediaId(itemCaptor.value.mediaId))
+        verify(playerWithA).prepare()
+        verify(playerWithA).play()
+
+        // Case 2: empty local queue -> still prepares station B and plays.
+        val emptyPlayer = mock(Player::class.java)
+        `when`(emptyPlayer.currentMediaItem).thenReturn(null)
+        assertTrue(
+            PhoneCastRouting.handoffToLocalPlayer(
+                targetStation = stationB,
+                player = emptyPlayer,
+                browseParent = "",
+                markUserEndedCast = {},
+                endCastSession = {}
+            )
+        )
+        verify(emptyPlayer).setMediaItem(itemCaptor.capture())
+        assertEquals("station-b", Station.idFromMediaId(itemCaptor.value.mediaId))
+        verify(emptyPlayer).prepare()
+        verify(emptyPlayer).play()
+
+        // Case 3: endCastSession throws -> local player MUST NOT start playing!
+        val guardedPlayer = mock(Player::class.java)
+        assertFalse(
+            PhoneCastRouting.handoffToLocalPlayer(
+                targetStation = stationB,
+                player = guardedPlayer,
+                browseParent = RadioService.NODE_ALL,
+                markUserEndedCast = {},
+                endCastSession = { throw IllegalStateException("Cast disconnect failed") }
+            )
+        )
+        verify(guardedPlayer, never()).play()
+        verify(guardedPlayer, never()).prepare()
     }
 
     @Test

@@ -1,6 +1,8 @@
 package net.mspanc.twinsenradio.phone
 
-/** Pure classification & deduplication model for the in-app Cast Speaker Manager. */
+import java.util.Locale
+
+/** Pure classification, controller matching & deduplication model for the in-app Cast Speaker Manager. */
 internal object PhoneCastSpeakerState {
     enum class SpeakerKind { DISPLAY, SPEAKER, GROUP }
 
@@ -11,6 +13,11 @@ internal object PhoneCastSpeakerState {
         val volume: Int? = null,
         val volumeMax: Int = 0,
         val subtitle: String? = null
+    )
+
+    data class Mr2ControllerCandidate(
+        val controllerId: String,
+        val selectedRouteIds: List<String>
     )
 
     data class ActiveSpeaker(
@@ -36,7 +43,7 @@ internal object PhoneCastSpeakerState {
     )
 
     fun canonicalKey(routeId: String): String =
-        routeId.trim().substringAfterLast(':').lowercase(java.util.Locale.ROOT)
+        routeId.trim().substringAfterLast(':').lowercase(Locale.ROOT)
 
     fun classifyKind(
         isGroup: Boolean,
@@ -44,7 +51,7 @@ internal object PhoneCastSpeakerState {
         description: String? = null
     ): SpeakerKind {
         if (isGroup) return SpeakerKind.GROUP
-        val desc = description?.lowercase(java.util.Locale.ROOT).orEmpty()
+        val desc = description?.lowercase(Locale.ROOT).orEmpty()
         if ("group" in desc) return SpeakerKind.GROUP
         if (isTvOrDisplay || "hub" in desc || "display" in desc || "tv" in desc) {
             return SpeakerKind.DISPLAY
@@ -53,9 +60,42 @@ internal object PhoneCastSpeakerState {
     }
 
     /**
+     * Binds strictly to a non-system MR2 controller demonstrably associated with the current
+     * Cast session (via Cast deviceId or verified Cast-provider AndroidX route/member IDs).
+     * Never falls back to an unrelated controller when identity is ambiguous.
+     */
+    fun matchMr2ControllerId(
+        candidates: List<Mr2ControllerCandidate>,
+        castDeviceId: String?,
+        verifiedAxMemberIds: Set<String>
+    ): String? {
+        if (candidates.isEmpty()) return null
+        val deviceKey = castDeviceId?.takeIf { it.isNotBlank() }?.let(::canonicalKey)
+        if (deviceKey != null) {
+            val byDevice = candidates.filter { ctrl ->
+                ctrl.selectedRouteIds.any { id ->
+                    canonicalKey(id) == deviceKey || id.endsWith(":$castDeviceId")
+                }
+            }
+            if (byDevice.size == 1) return byDevice.single().controllerId
+            if (byDevice.size > 1) return null
+        }
+        val axKeys = verifiedAxMemberIds.filter { it.isNotBlank() }.map(::canonicalKey).toSet()
+        if (axKeys.isNotEmpty()) {
+            val byAx = candidates.filter { ctrl ->
+                ctrl.selectedRouteIds.any { id ->
+                    "cast" in id.lowercase(Locale.ROOT) && canonicalKey(id) in axKeys
+                }
+            }
+            if (byAx.size == 1) return byAx.single().controllerId
+        }
+        return null
+    }
+
+    /**
      * Combines active/selectable/deselectable MediaRouter2 routes with discovered AndroidX
-     * MediaRouter routes so the dialog shows live group members, `+ Add` speakers, and
-     * one-tap `Switch` speakers/groups without duplicate rows.
+     * MediaRouter routes using verified identity keys only (preserving distinct devices that
+     * happen to share a display name).
      */
     fun build(
         selectedMr2: List<RouteRecord>,
@@ -71,12 +111,10 @@ internal object PhoneCastSpeakerState {
 
         val activeList = mutableListOf<ActiveSpeaker>()
         val activeKeys = linkedSetOf<String>()
-        val activeNames = linkedSetOf<String>()
 
         for (route in selectedMr2) {
             val key = canonicalKey(route.id)
             if (!activeKeys.add(key)) continue
-            activeNames.add(route.name.trim().lowercase(java.util.Locale.ROOT))
             val axMatch = axByKey[key]
             val vol = axMatch?.volume ?: route.volume
             val volMax = if (axMatch != null && axMatch.volumeMax > 0) axMatch.volumeMax else route.volumeMax
@@ -97,7 +135,6 @@ internal object PhoneCastSpeakerState {
             if (selectedAx != null) {
                 val key = canonicalKey(selectedAx.id)
                 activeKeys.add(key)
-                activeNames.add(selectedAx.name.trim().lowercase(java.util.Locale.ROOT))
                 activeList.add(
                     ActiveSpeaker(
                         id = selectedAx.id,
@@ -111,7 +148,6 @@ internal object PhoneCastSpeakerState {
             } else if (!fallbackActiveName.isNullOrBlank()) {
                 val id = fallbackActiveId?.takeIf { it.isNotBlank() } ?: fallbackActiveName
                 activeKeys.add(canonicalKey(id))
-                activeNames.add(fallbackActiveName.trim().lowercase(java.util.Locale.ROOT))
                 activeList.add(
                     ActiveSpeaker(
                         id = id,
@@ -147,8 +183,6 @@ internal object PhoneCastSpeakerState {
         for (route in discoveredAx) {
             val key = canonicalKey(route.id)
             if (key in seenAvailableKeys) continue
-            // Avoid listing the exact same single speaker already active under a slightly different MR2/AX key.
-            if (activeList.size == 1 && route.name.trim().lowercase(java.util.Locale.ROOT) in activeNames) continue
             seenAvailableKeys.add(key)
             availableList.add(
                 AvailableSpeaker(

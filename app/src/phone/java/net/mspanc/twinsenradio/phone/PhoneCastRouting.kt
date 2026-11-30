@@ -236,17 +236,20 @@ class PhoneCastRouting private constructor(private val context: Context) {
 
     fun notification(): Notification = native.notification()
     internal fun nowPlayingSummary(): PhoneCastController.NowPlayingCastPayload? = nowPlayingPayload()
-    internal fun playLocallyFromCast() {
-        controller.onUserEndedCast()
-        runCatching {
-            com.google.android.gms.cast.framework.CastContext.getSharedInstance(context)
-                .sessionManager.endCurrentSession(true)
-        }
-        local?.let { player ->
-            if (player.currentMediaItem != null && !player.playWhenReady) {
-                player.play()
+    internal fun playLocallyFromCast(): Boolean {
+        val targetStationId = controller.activeLoadedStationId() ?: displaySnapshot()?.stationId
+        val targetStation = targetStationId?.let(repo::byId)
+        val browseParent = prefs.activeBrowseParent.ifBlank { RadioService.NODE_ALL }
+        return handoffToLocalPlayer(
+            targetStation = targetStation,
+            player = local,
+            browseParent = browseParent,
+            markUserEndedCast = { controller.onUserEndedCast() },
+            endCastSession = {
+                com.google.android.gms.cast.framework.CastContext.getSharedInstance(context)
+                    .sessionManager.endCurrentSession(true)
             }
-        }
+        )
     }
     internal fun displaySnapshot(): PhoneCastNativeSession.DisplaySnapshot? {
         val snapshot = native.displaySnapshot() ?: return null
@@ -266,6 +269,29 @@ class PhoneCastRouting private constructor(private val context: Context) {
         internal fun currentOrNull(): PhoneCastRouting? = instance
         fun get(context: Context): PhoneCastRouting = instance ?: PhoneCastRouting(context.applicationContext)
             .also { instance = it }
+
+        internal fun handoffToLocalPlayer(
+            targetStation: net.mspanc.twinsenradio.data.Station?,
+            player: Player?,
+            browseParent: String,
+            markUserEndedCast: () -> Unit,
+            endCastSession: () -> Unit
+        ): Boolean {
+            markUserEndedCast()
+            val ended = runCatching { endCastSession() }.isSuccess
+            if (!ended || player == null || targetStation == null) return false
+            val currentId = player.currentMediaItem?.mediaId?.let(net.mspanc.twinsenradio.data.Station::idFromMediaId)
+            if (currentId == targetStation.id) {
+                if (!player.playWhenReady) player.play()
+            } else {
+                val route = browseParent.ifBlank { RadioService.NODE_ALL }
+                val mediaId = net.mspanc.twinsenradio.data.Station.contextualMediaId(targetStation.mediaId, route)
+                player.setMediaItem(androidx.media3.common.MediaItem.Builder().setMediaId(mediaId).build())
+                player.prepare()
+                player.play()
+            }
+            return true
+        }
     }
 }
 

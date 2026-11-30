@@ -373,6 +373,10 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
         refresh()
     }
 
+    internal fun stopForTest() = onStop()
+
+    internal fun startForTest() = onStart()
+
     override fun onStop() {
         routingListener?.let { listener ->
             runCatching { PhoneCastRouting.currentOrNull()?.listeners?.remove(listener) }
@@ -382,19 +386,6 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
         detachListeners()
         cast = null
         client = null
-        slider = null
-        label = null
-        volumePct = null
-        activeBadge = null
-        nowTitle = null
-        nowSubtitle = null
-        transportBtn = null
-        activeSectionLabel = null
-        activeContainer = null
-        availableContainer = null
-        disconnectBtn = null
-        stopCastingBtn = null
-        playHereChip = null
         trackingGroupVolume = false
         trackingMemberVolume = false
         lastSnapshotKey = null
@@ -581,26 +572,27 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
         refreshSpeakers(receiver, owned)
     }
 
+    private fun verifyLiveMutationOwnership(
+        expectedSession: CastSession?,
+        expectedClient: RemoteMediaClient?
+    ): CastSession? {
+        val live = ownedReceiver() ?: return null
+        if (expectedSession != null && live !== expectedSession) return null
+        if (expectedClient != null && client !== expectedClient) return null
+        return live
+    }
+
     private fun refreshSpeakers(receiver: CastSession?, owned: Boolean) {
         val activeCol = activeContainer ?: return
         val availCol = availableContainer ?: return
+        val boundSession = receiver
+        val boundClient = if (owned) client else null
 
         val deviceId = runCatching { receiver?.castDevice?.deviceId ?: cast?.castDevice?.deviceId }.getOrNull()
         val deviceName = runCatching { receiver?.castDevice?.friendlyName ?: cast?.castDevice?.friendlyName }.getOrNull()
 
-        var selectedMr2 = emptyList<PhoneCastSpeakerState.RouteRecord>()
-        var deselectableIds = emptySet<String>()
-        var selectableMr2 = emptyList<PhoneCastSpeakerState.RouteRecord>()
-
-        if (Build.VERSION.SDK_INT >= 30) {
-            (mr2Bridge as? Mr2Bridge)?.snapshot(deviceId)?.let { snap ->
-                selectedMr2 = snap.selected
-                deselectableIds = snap.deselectableIds
-                selectableMr2 = snap.selectable
-            }
-        }
-
         val discoveredAx = mutableListOf<PhoneCastSpeakerState.RouteRecord>()
+        val verifiedAxMemberIds = linkedSetOf<String>()
         var selectedAxId: String? = null
         runCatching {
             val router = axRouter ?: MediaRouter.getInstance(context)
@@ -608,8 +600,10 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
             val selected = router.selectedRoute
             if (selected != null && !selected.isDefault) {
                 selectedAxId = selected.id
-                // Include member routes so per-speaker volume lookup matches active MR2 routes.
+                verifiedAxMemberIds.add(selected.id)
+                // Include member routes so per-speaker volume lookup and MR2 controller verification match.
                 selected.memberRoutes.forEach { member ->
+                    verifiedAxMemberIds.add(member.id)
                     discoveredAx.add(axRouteToRecord(member))
                 }
             }
@@ -619,6 +613,20 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
                 ) {
                     discoveredAx.add(axRouteToRecord(route))
                 }
+            }
+        }
+
+        var activeMr2ControllerId: String? = null
+        var selectedMr2 = emptyList<PhoneCastSpeakerState.RouteRecord>()
+        var deselectableIds = emptySet<String>()
+        var selectableMr2 = emptyList<PhoneCastSpeakerState.RouteRecord>()
+
+        if (Build.VERSION.SDK_INT >= 30) {
+            (mr2Bridge as? Mr2Bridge)?.snapshot(deviceId, verifiedAxMemberIds)?.let { snap ->
+                activeMr2ControllerId = snap.controllerId
+                selectedMr2 = snap.selected
+                deselectableIds = snap.deselectableIds
+                selectableMr2 = snap.selectable
             }
         }
 
@@ -642,9 +650,14 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
         activeBadge?.text = if (count == 1) "1 playing" else "$count playing"
         activeBadge?.visibility = if (count > 0) View.VISIBLE else View.GONE
 
-        if (trackingMemberVolume) return
+        // If ownership is lost, always abort member dragging and rebuild disabled controls immediately.
+        if (!owned) {
+            trackingMemberVolume = false
+        } else if (trackingMemberVolume) {
+            return
+        }
 
-        val renderKey = "$owned|" +
+        val renderKey = "$owned|${boundSession?.hashCode()}|${boundClient?.hashCode()}|$activeMr2ControllerId|" +
             snapshot.activeSpeakers.joinToString(",") { "${it.id}:${it.name}:${it.canDeselect}:${it.volume}/${it.volumeMax}" } +
             "|" +
             snapshot.availableSpeakers.joinToString(",") { "${it.id}:${it.name}:${it.canAddToGroup}:${it.subtitle}" }
@@ -655,7 +668,14 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
         val showIndividualSliders = snapshot.activeSpeakers.size > 1
         snapshot.activeSpeakers.forEachIndexed { idx, speaker ->
             activeCol.addView(
-                buildActiveSpeakerCard(speaker, deviceId, owned, showIndividualSliders),
+                buildActiveSpeakerCard(
+                    speaker = speaker,
+                    boundSession = boundSession,
+                    boundClient = boundClient,
+                    boundControllerId = activeMr2ControllerId,
+                    owned = owned,
+                    showSlider = showIndividualSliders
+                ),
                 LinearLayout.LayoutParams(-1, -2).apply { if (idx > 0) topMargin = dp(8) }
             )
         }
@@ -664,7 +684,13 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
         availCol.removeAllViews()
         snapshot.availableSpeakers.forEachIndexed { idx, speaker ->
             availCol.addView(
-                buildAvailableSpeakerRow(speaker, deviceId, owned),
+                buildAvailableSpeakerRow(
+                    speaker = speaker,
+                    boundSession = boundSession,
+                    boundClient = boundClient,
+                    boundControllerId = activeMr2ControllerId,
+                    owned = owned
+                ),
                 LinearLayout.LayoutParams(-1, -2).apply { if (idx > 0) topMargin = dp(6) }
             )
         }
@@ -672,7 +698,9 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
 
     private fun buildActiveSpeakerCard(
         speaker: PhoneCastSpeakerState.ActiveSpeaker,
-        deviceId: String?,
+        boundSession: CastSession?,
+        boundClient: RemoteMediaClient?,
+        boundControllerId: String?,
         owned: Boolean,
         showSlider: Boolean
     ): View {
@@ -693,12 +721,22 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
         }, LinearLayout.LayoutParams(0, -2, 1f))
         val check = CheckBox(context).apply {
             isChecked = true
-            isEnabled = owned && speaker.canDeselect
+            isEnabled = owned && speaker.canDeselect && boundControllerId != null
             buttonTintList = ColorStateList.valueOf(if (isEnabled) accentColor else PhoneUi.MUTED)
             contentDescription = if (speaker.canDeselect) "Remove ${speaker.name}" else "${speaker.name} active"
-            setOnCheckedChangeListener { _, checked ->
-                if (!checked && owned && speaker.canDeselect && Build.VERSION.SDK_INT >= 30) {
-                    (mr2Bridge as? Mr2Bridge)?.removeSpeaker(deviceId, speaker.id)
+            setOnCheckedChangeListener { box, checked ->
+                if (!checked) {
+                    val live = verifyLiveMutationOwnership(boundSession, boundClient)
+                    if (live == null || boundControllerId == null || !speaker.canDeselect || Build.VERSION.SDK_INT < 30) {
+                        box.isChecked = true
+                        refresh()
+                    } else {
+                        val removed = (mr2Bridge as? Mr2Bridge)?.removeSpeaker(boundControllerId, speaker.id) == true
+                        if (!removed) {
+                            box.isChecked = true
+                            refresh()
+                        }
+                    }
                 }
             }
         }
@@ -718,6 +756,7 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
                 muted = true
             ).apply { gravity = Gravity.END }
             val memberSeek = SeekBar(context).apply {
+                tag = "cast_member_volume_${PhoneCastSpeakerState.canonicalKey(speaker.id)}"
                 max = speaker.volumeMax
                 progress = speaker.volume.coerceIn(0, speaker.volumeMax)
                 isEnabled = owned
@@ -727,9 +766,22 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
                 setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                     override fun onProgressChanged(view: SeekBar, value: Int, fromUser: Boolean) {
                         pct.text = "${((value.toFloat() / speaker.volumeMax) * 100f).roundToInt()}%"
-                        if (fromUser && owned) setMemberVolume(speaker.id, value)
+                        if (fromUser) {
+                            if (verifyLiveMutationOwnership(boundSession, boundClient) != null) {
+                                setMemberVolume(speaker.id, value)
+                            } else {
+                                trackingMemberVolume = false
+                                refresh()
+                            }
+                        }
                     }
-                    override fun onStartTrackingTouch(view: SeekBar) { trackingMemberVolume = true }
+                    override fun onStartTrackingTouch(view: SeekBar) {
+                        if (verifyLiveMutationOwnership(boundSession, boundClient) != null) {
+                            trackingMemberVolume = true
+                        } else {
+                            refresh()
+                        }
+                    }
                     override fun onStopTrackingTouch(view: SeekBar) {
                         trackingMemberVolume = false
                         refresh()
@@ -745,7 +797,9 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
 
     private fun buildAvailableSpeakerRow(
         speaker: PhoneCastSpeakerState.AvailableSpeaker,
-        deviceId: String?,
+        boundSession: CastSession?,
+        boundClient: RemoteMediaClient?,
+        boundControllerId: String?,
         owned: Boolean
     ): View {
         val accentColor = accent()
@@ -774,18 +828,30 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
 
         if (speaker.canAddToGroup) {
             val addBtn = pillAction("+ Add", PhoneUi.SURFACE, accentColor, strokeColor = accentColor) {
-                if (owned && Build.VERSION.SDK_INT >= 30) {
-                    (mr2Bridge as? Mr2Bridge)?.addSpeaker(deviceId, speaker.id)
+                if (verifyLiveMutationOwnership(boundSession, boundClient) != null &&
+                    boundControllerId != null && Build.VERSION.SDK_INT >= 30
+                ) {
+                    (mr2Bridge as? Mr2Bridge)?.addSpeaker(boundControllerId, speaker.id)
+                } else {
+                    refresh()
                 }
             }.apply {
-                isEnabled = owned
-                alpha = if (owned) 1f else 0.4f
+                tag = "cast_add_speaker_${PhoneCastSpeakerState.canonicalKey(speaker.id)}"
+                isEnabled = owned && boundControllerId != null
+                alpha = if (isEnabled) 1f else 0.4f
             }
             row.addView(addBtn)
         } else {
             val switchBtn = pillAction("Switch", PhoneUi.CONTROL, PhoneUi.TEXT) {
-                switchToAxRoute(speaker.id)
-                dismiss()
+                if (verifyLiveMutationOwnership(boundSession, boundClient) != null) {
+                    if (switchToAxRoute(speaker.id)) dismiss()
+                } else {
+                    refresh()
+                }
+            }.apply {
+                tag = "cast_switch_speaker_${PhoneCastSpeakerState.canonicalKey(speaker.id)}"
+                isEnabled = owned
+                alpha = if (owned) 1f else 0.4f
             }
             row.addView(switchBtn)
         }
@@ -823,26 +889,28 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
         runCatching {
             val key = PhoneCastSpeakerState.canonicalKey(routeId)
             val router = axRouter ?: MediaRouter.getInstance(context)
-            val target = router.selectedRoute?.memberRoutes
-                ?.firstOrNull { PhoneCastSpeakerState.canonicalKey(it.id) == key }
-                ?: router.routes.firstOrNull { PhoneCastSpeakerState.canonicalKey(it.id) == key }
+            val selected = router.selectedRoute ?: return
+            if (selected.isDefault) return
+            val target = selected.memberRoutes
+                .firstOrNull { PhoneCastSpeakerState.canonicalKey(it.id) == key }
+                ?: selected.takeIf { PhoneCastSpeakerState.canonicalKey(it.id) == key }
             target?.requestSetVolume(value)
         }
     }
 
-    private fun switchToAxRoute(routeId: String) {
-        runCatching {
-            val key = PhoneCastSpeakerState.canonicalKey(routeId)
-            val router = axRouter ?: MediaRouter.getInstance(context)
-            val target = router.routes.firstOrNull {
-                !it.isDefault && it.isEnabled && PhoneCastSpeakerState.canonicalKey(it.id) == key
-            }
-            if (target != null) {
-                PhoneDiagnosticLog.record("CastSpeakers", "switchTo=${target.id}")
-                target.select()
-            }
-        }
-    }
+    private fun switchToAxRoute(routeId: String): Boolean = runCatching {
+        val key = PhoneCastSpeakerState.canonicalKey(routeId)
+        val router = axRouter ?: MediaRouter.getInstance(context)
+        val selector = runCatching { CastContext.getSharedInstance(context).mergedSelector }.getOrNull()
+        val target = router.routes.firstOrNull {
+            !it.isDefault && it.isEnabled &&
+                (selector == null || it.matchesSelector(selector)) &&
+                PhoneCastSpeakerState.canonicalKey(it.id) == key
+        } ?: return false
+        PhoneDiagnosticLog.record("CastSpeakers", "switchTo=${target.id}")
+        target.select()
+        true
+    }.getOrDefault(false)
 
     private fun writeVolume(value: Int) {
         val receiver = ownedReceiver()
@@ -883,6 +951,7 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
         private val onChanged: () -> Unit
     ) {
         data class Mr2Snapshot(
+            val controllerId: String,
             val selected: List<PhoneCastSpeakerState.RouteRecord>,
             val deselectableIds: Set<String>,
             val selectable: List<PhoneCastSpeakerState.RouteRecord>
@@ -917,27 +986,41 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
             runCatching { router.unregisterControllerCallback(controllerCallback) }
         }
 
-        private fun activeController(deviceId: String?): MediaRouter2.RoutingController? {
-            val nonSystem = router.controllers.filterNot { it.isReleased || it.selectedRoutes.all(MediaRoute2Info::isSystemRoute) }
-            if (nonSystem.isEmpty()) return null
-            if (!deviceId.isNullOrBlank()) {
-                nonSystem.firstOrNull { ctrl ->
-                    ctrl.selectedRoutes.any { it.id.endsWith(":$deviceId") }
-                }?.let { return it }
+        private fun activeController(
+            deviceId: String?,
+            verifiedAxMemberIds: Set<String>
+        ): MediaRouter2.RoutingController? {
+            val nonSystem = router.controllers.filterNot {
+                it.isReleased || it.selectedRoutes.all(MediaRoute2Info::isSystemRoute)
             }
-            return nonSystem.firstOrNull()
+            if (nonSystem.isEmpty()) return null
+            val candidates = nonSystem.map { ctrl ->
+                PhoneCastSpeakerState.Mr2ControllerCandidate(
+                    controllerId = ctrl.id,
+                    selectedRouteIds = ctrl.selectedRoutes.map(MediaRoute2Info::getId)
+                )
+            }
+            val matchedId = PhoneCastSpeakerState.matchMr2ControllerId(
+                candidates = candidates,
+                castDeviceId = deviceId,
+                verifiedAxMemberIds = verifiedAxMemberIds
+            ) ?: return null
+            return nonSystem.firstOrNull { it.id == matchedId && !it.isReleased }
         }
 
-        fun snapshot(deviceId: String?): Mr2Snapshot? {
-            val ctrl = activeController(deviceId) ?: return null
+        private fun controllerById(controllerId: String): MediaRouter2.RoutingController? =
+            router.controllers.firstOrNull { !it.isReleased && it.id == controllerId }
+
+        fun snapshot(deviceId: String?, verifiedAxMemberIds: Set<String>): Mr2Snapshot? {
+            val ctrl = activeController(deviceId, verifiedAxMemberIds) ?: return null
             val selected = ctrl.selectedRoutes.map(::toRecord)
             val deselectable = ctrl.deselectableRoutes.map { it.id }.toSet()
             val selectable = ctrl.selectableRoutes.map(::toRecord)
-            return Mr2Snapshot(selected, deselectable, selectable)
+            return Mr2Snapshot(ctrl.id, selected, deselectable, selectable)
         }
 
-        fun addSpeaker(deviceId: String?, routeId: String): Boolean {
-            val ctrl = activeController(deviceId) ?: return false
+        fun addSpeaker(controllerId: String, routeId: String): Boolean {
+            val ctrl = controllerById(controllerId) ?: return false
             val key = PhoneCastSpeakerState.canonicalKey(routeId)
             val target = ctrl.selectableRoutes.firstOrNull {
                 PhoneCastSpeakerState.canonicalKey(it.id) == key
@@ -947,8 +1030,8 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
             return true
         }
 
-        fun removeSpeaker(deviceId: String?, routeId: String): Boolean {
-            val ctrl = activeController(deviceId) ?: return false
+        fun removeSpeaker(controllerId: String, routeId: String): Boolean {
+            val ctrl = controllerById(controllerId) ?: return false
             val key = PhoneCastSpeakerState.canonicalKey(routeId)
             val target = ctrl.deselectableRoutes.firstOrNull {
                 PhoneCastSpeakerState.canonicalKey(it.id) == key
@@ -959,7 +1042,7 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
         }
 
         private fun toRecord(info: MediaRoute2Info): PhoneCastSpeakerState.RouteRecord {
-            val isTv = info.type == MediaRoute2Info.TYPE_REMOTE_TV
+            val isTv = Build.VERSION.SDK_INT >= 34 && info.type == MediaRoute2Info.TYPE_REMOTE_TV
             val isGroup = Build.VERSION.SDK_INT >= 34 && info.type == MediaRoute2Info.TYPE_GROUP
             val kind = PhoneCastSpeakerState.classifyKind(isGroup, isTv, info.description?.toString())
             val variable = info.volumeHandling == MediaRoute2Info.PLAYBACK_VOLUME_VARIABLE && info.volumeMax > 0

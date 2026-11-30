@@ -138,6 +138,9 @@ class PhoneCastLegacyRouteVolumeTest {
                 `when`(info.customData).thenReturn(JSONObject().put("app", "foreign-sender"))
                 mediaEvents.value.onStatusUpdated()
                 assertFalse("Ownership changes disable the visible slider", slider.isEnabled)
+                dialog.window!!.decorView.findViewWithTag<View>("cast_stop_casting_btn")?.let {
+                    assertFalse("Ownership loss disables Stop Casting", it.isEnabled)
+                }
                 clearInvocations(cast)
                 dialog.onKeyDown(android.view.KeyEvent.KEYCODE_VOLUME_UP,
                     android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_VOLUME_UP))
@@ -153,6 +156,51 @@ class PhoneCastLegacyRouteVolumeTest {
         }
         router.removeCallback(callback)
         router.removeProvider(provider)
+        activityController.pause().stop().destroy()
+    }
+
+    @Test fun restartedDialogRetainsSpeakerViewsAndRebindsAfterStopStart() {
+        val activityController = Robolectric.buildActivity(FragmentActivity::class.java)
+        val activity = activityController.get()
+        activity.setTheme(R.style.Theme_StreamingRadioPhone)
+        activityController.create().start().resume().visible()
+
+        val cast = mock(CastSession::class.java)
+        val castContext = mock(CastContext::class.java)
+        val manager = mock(SessionManager::class.java)
+        val remote = mock(RemoteMediaClient::class.java)
+        val info = mock(MediaInfo::class.java)
+        val status = mock(MediaStatus::class.java)
+        `when`(status.playerState).thenReturn(MediaStatus.PLAYER_STATE_PLAYING)
+        `when`(remote.mediaStatus).thenReturn(status)
+        `when`(castContext.sessionManager).thenReturn(manager)
+        `when`(manager.currentCastSession).thenReturn(cast)
+        `when`(cast.isConnected).thenReturn(true)
+        `when`(cast.volume).thenReturn(0.40)
+        `when`(cast.remoteMediaClient).thenReturn(remote)
+        `when`(remote.mediaInfo).thenReturn(info)
+        `when`(info.customData).thenReturn(JSONObject().put("app", PhoneCastPolicy.OWNER_MARKER))
+
+        mockStatic(CastContext::class.java).use { sdk ->
+            sdk.`when`<CastContext> { CastContext.getSharedInstance(any(Context::class.java)) }
+                .thenReturn(castContext)
+            val dialog = PhoneCastReceiverDialog(activity)
+            dialog.show()
+            shadowOf(Looper.getMainLooper()).idle()
+            val slider = dialog.window!!.decorView.findViewWithTag<SeekBar>("cast_receiver_volume")
+            assertEquals(20, slider.progress)
+
+            // Simulate stop -> start of the same dialog instance with updated volume & metadata.
+            dialog.stopForTest()
+            `when`(cast.volume).thenReturn(0.70)
+            dialog.startForTest()
+            shadowOf(Looper.getMainLooper()).idle()
+
+            assertEquals("Restarted dialog must update volume slider", 35, slider.progress)
+            assertNotNull(dialog.window!!.decorView.findViewWithTag<View>("cast_active_speakers_list"))
+            assertTrue(dialog.window!!.decorView.findViewWithTag<View>("cast_stop_casting_btn").isEnabled)
+            dialog.dismiss()
+        }
         activityController.pause().stop().destroy()
     }
 }
