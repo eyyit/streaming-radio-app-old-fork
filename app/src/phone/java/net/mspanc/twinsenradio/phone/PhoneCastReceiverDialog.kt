@@ -263,8 +263,13 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
         }, LinearLayout.LayoutParams(0, -2, 1f))
         val playHere = pillAction("Play here", PhoneUi.CONTROL, PhoneUi.TEXT) {
             if (ownedReceiver() != null) {
-                PhoneCastRouting.currentOrNull()?.playLocallyFromCast()
-                dismiss()
+                if (PhoneCastRouting.currentOrNull()?.playLocallyFromCast() == true) {
+                    dismiss()
+                } else {
+                    refresh()
+                }
+            } else {
+                refresh()
             }
         }.apply { tag = "cast_play_here_chip" }
         playHereChip = playHere
@@ -600,10 +605,17 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
             val selected = router.selectedRoute
             if (selected != null && !selected.isDefault) {
                 selectedAxId = selected.id
-                verifiedAxMemberIds.add(selected.id)
+                val verifiedSelectedCast = owned &&
+                    selector != null &&
+                    selected.matchesSelector(selector)
+                if (verifiedSelectedCast) {
+                    verifiedAxMemberIds.add(selected.id)
+                }
                 // Include member routes so per-speaker volume lookup and MR2 controller verification match.
                 selected.memberRoutes.forEach { member ->
-                    verifiedAxMemberIds.add(member.id)
+                    if (verifiedSelectedCast) {
+                        verifiedAxMemberIds.add(member.id)
+                    }
                     discoveredAx.add(axRouteToRecord(member))
                 }
             }
@@ -995,9 +1007,13 @@ internal class PhoneCastReceiverDialog(context: Context) : MediaRouteControllerD
             }
             if (nonSystem.isEmpty()) return null
             val candidates = nonSystem.map { ctrl ->
+                val hasCastFeat = ctrl.selectedRoutes.any { route ->
+                    route.features.any { it.startsWith("com.google.android.gms.cast.CATEGORY_CAST") }
+                }
                 PhoneCastSpeakerState.Mr2ControllerCandidate(
                     controllerId = ctrl.id,
-                    selectedRouteIds = ctrl.selectedRoutes.map(MediaRoute2Info::getId)
+                    selectedRouteIds = ctrl.selectedRoutes.map(MediaRoute2Info::getId),
+                    hasCastFeature = hasCastFeat
                 )
             }
             val matchedId = PhoneCastSpeakerState.matchMr2ControllerId(

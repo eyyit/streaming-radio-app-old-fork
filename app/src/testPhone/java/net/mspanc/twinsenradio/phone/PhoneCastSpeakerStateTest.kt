@@ -136,47 +136,54 @@ class PhoneCastSpeakerStateTest {
     }
 
     @Test
-    fun mr2ControllerMatchingRejectsAmbiguousOrUnrelatedControllers() {
-        val c1 = PhoneCastSpeakerState.Mr2ControllerCandidate(
+    fun mr2ControllerMatchingRejectsAmbiguousOrUnrelatedProviders() {
+        val otherProvider = PhoneCastSpeakerState.Mr2ControllerCandidate(
             controllerId = "ctrl-other",
-            selectedRouteIds = listOf("com.other.app/provider:dev-x")
+            selectedRouteIds = listOf("com.other.app/provider:east1"),
+            hasCastFeature = false
         )
-        val c2 = PhoneCastSpeakerState.Mr2ControllerCandidate(
+        val miracastProvider = PhoneCastSpeakerState.Mr2ControllerCandidate(
+            controllerId = "ctrl-miracast",
+            selectedRouteIds = listOf("com.vendor.miracast/provider:east1"),
+            hasCastFeature = true
+        )
+        val castController = PhoneCastSpeakerState.Mr2ControllerCandidate(
             controllerId = "ctrl-cast",
-            selectedRouteIds = listOf("com.google.android.gms/.cast:east1")
+            selectedRouteIds = listOf("com.google.android.gms/.cast.media.CastMediaRoute2ProviderService_Persistent:east1"),
+            hasCastFeature = true
         )
-        // Mismatched deviceId and no verified AX member match returns null (never picks unrelated ctrl-other).
+        // Even with matching deviceId suffix, unrelated/miracast providers are strictly rejected.
         assertNull(
             PhoneCastSpeakerState.matchMr2ControllerId(
-                candidates = listOf(c1, c2),
+                candidates = listOf(otherProvider, miracastProvider),
+                castDeviceId = "east1",
+                verifiedAxMemberIds = setOf("ax:east1")
+            )
+        )
+        // Mismatched deviceId and no verified AX member match returns null.
+        assertNull(
+            PhoneCastSpeakerState.matchMr2ControllerId(
+                candidates = listOf(otherProvider, miracastProvider, castController),
                 castDeviceId = "unknown-id",
                 verifiedAxMemberIds = emptySet()
             )
         )
-        // Exact deviceId matches ctrl-cast cleanly.
+        // Exact deviceId matches genuine GMS Cast controller cleanly.
         assertEquals(
             "ctrl-cast",
             PhoneCastSpeakerState.matchMr2ControllerId(
-                candidates = listOf(c1, c2),
+                candidates = listOf(otherProvider, miracastProvider, castController),
                 castDeviceId = "east1",
                 verifiedAxMemberIds = emptySet()
             )
         )
-        // Verified AX Cast member ID matches ctrl-cast even when group deviceId differs.
+        // Verified AX Cast member ID matches GMS Cast controller even when group deviceId differs.
         assertEquals(
             "ctrl-cast",
             PhoneCastSpeakerState.matchMr2ControllerId(
-                candidates = listOf(c1, c2),
+                candidates = listOf(otherProvider, miracastProvider, castController),
                 castDeviceId = "group-virtual-id",
                 verifiedAxMemberIds = setOf("ax:east1")
-            )
-        )
-        // Non-Cast provider is never matched via AX fallback.
-        assertNull(
-            PhoneCastSpeakerState.matchMr2ControllerId(
-                candidates = listOf(c1),
-                castDeviceId = "group-virtual-id",
-                verifiedAxMemberIds = setOf("ax:dev-x")
             )
         )
     }
@@ -275,6 +282,28 @@ class PhoneCastSpeakerStateTest {
         )
         verify(guardedPlayer, never()).play()
         verify(guardedPlayer, never()).prepare()
+
+        // Case 4: missing local player or missing target station -> Cast MUST NOT be stopped!
+        var castStoppedWhenMissingPrereq = false
+        assertFalse(
+            PhoneCastRouting.handoffToLocalPlayer(
+                targetStation = stationB,
+                player = null,
+                browseParent = RadioService.NODE_ALL,
+                markUserEndedCast = { castStoppedWhenMissingPrereq = true },
+                endCastSession = { castStoppedWhenMissingPrereq = true }
+            )
+        )
+        assertFalse(
+            PhoneCastRouting.handoffToLocalPlayer(
+                targetStation = null,
+                player = guardedPlayer,
+                browseParent = RadioService.NODE_ALL,
+                markUserEndedCast = { castStoppedWhenMissingPrereq = true },
+                endCastSession = { castStoppedWhenMissingPrereq = true }
+            )
+        )
+        assertFalse(castStoppedWhenMissingPrereq)
     }
 
     @Test

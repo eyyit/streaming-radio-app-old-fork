@@ -237,7 +237,7 @@ class PhoneCastRouting private constructor(private val context: Context) {
     fun notification(): Notification = native.notification()
     internal fun nowPlayingSummary(): PhoneCastController.NowPlayingCastPayload? = nowPlayingPayload()
     internal fun playLocallyFromCast(): Boolean {
-        val targetStationId = controller.activeLoadedStationId() ?: displaySnapshot()?.stationId
+        val targetStationId = displaySnapshot()?.stationId ?: controller.activeLoadedStationId()
         val targetStation = targetStationId?.let(repo::byId)
         val browseParent = prefs.activeBrowseParent.ifBlank { RadioService.NODE_ALL }
         return handoffToLocalPlayer(
@@ -277,9 +277,10 @@ class PhoneCastRouting private constructor(private val context: Context) {
             markUserEndedCast: () -> Unit,
             endCastSession: () -> Unit
         ): Boolean {
+            if (player == null || targetStation == null) return false
             markUserEndedCast()
             val ended = runCatching { endCastSession() }.isSuccess
-            if (!ended || player == null || targetStation == null) return false
+            if (!ended) return false
             val currentId = player.currentMediaItem?.mediaId?.let(net.mspanc.twinsenradio.data.Station::idFromMediaId)
             if (currentId == targetStation.id) {
                 if (!player.playWhenReady) player.play()

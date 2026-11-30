@@ -17,7 +17,8 @@ internal object PhoneCastSpeakerState {
 
     data class Mr2ControllerCandidate(
         val controllerId: String,
-        val selectedRouteIds: List<String>
+        val selectedRouteIds: List<String>,
+        val hasCastFeature: Boolean = true
     )
 
     data class ActiveSpeaker(
@@ -59,22 +60,32 @@ internal object PhoneCastSpeakerState {
         return SpeakerKind.SPEAKER
     }
 
+    private const val GMS_CAST_PROVIDER_PREFIX = "com.google.android.gms/.cast."
+
+    fun isVerifiedGmsCastRouteId(routeId: String): Boolean =
+        routeId.trim().startsWith(GMS_CAST_PROVIDER_PREFIX)
+
     /**
-     * Binds strictly to a non-system MR2 controller demonstrably associated with the current
-     * Cast session (via Cast deviceId or verified Cast-provider AndroidX route/member IDs).
-     * Never falls back to an unrelated controller when identity is ambiguous.
+     * Binds strictly to a non-system Google Play Services Cast MR2 controller demonstrably
+     * associated with the current Cast session (verified GMS Cast provider prefix + Cast feature,
+     * matched uniquely via Cast deviceId or verified Cast-provider AndroidX route/member IDs).
+     * Never matches unrelated providers (e.g. miracast) or ambiguous controllers.
      */
     fun matchMr2ControllerId(
         candidates: List<Mr2ControllerCandidate>,
         castDeviceId: String?,
         verifiedAxMemberIds: Set<String>
     ): String? {
-        if (candidates.isEmpty()) return null
+        val castCandidates = candidates.filter { ctrl ->
+            ctrl.hasCastFeature && ctrl.selectedRouteIds.any(::isVerifiedGmsCastRouteId)
+        }
+        if (castCandidates.isEmpty()) return null
         val deviceKey = castDeviceId?.takeIf { it.isNotBlank() }?.let(::canonicalKey)
         if (deviceKey != null) {
-            val byDevice = candidates.filter { ctrl ->
+            val byDevice = castCandidates.filter { ctrl ->
                 ctrl.selectedRouteIds.any { id ->
-                    canonicalKey(id) == deviceKey || id.endsWith(":$castDeviceId")
+                    isVerifiedGmsCastRouteId(id) &&
+                        (canonicalKey(id) == deviceKey || id.endsWith(":$castDeviceId"))
                 }
             }
             if (byDevice.size == 1) return byDevice.single().controllerId
@@ -82,9 +93,9 @@ internal object PhoneCastSpeakerState {
         }
         val axKeys = verifiedAxMemberIds.filter { it.isNotBlank() }.map(::canonicalKey).toSet()
         if (axKeys.isNotEmpty()) {
-            val byAx = candidates.filter { ctrl ->
+            val byAx = castCandidates.filter { ctrl ->
                 ctrl.selectedRouteIds.any { id ->
-                    "cast" in id.lowercase(Locale.ROOT) && canonicalKey(id) in axKeys
+                    isVerifiedGmsCastRouteId(id) && canonicalKey(id) in axKeys
                 }
             }
             if (byAx.size == 1) return byAx.single().controllerId
