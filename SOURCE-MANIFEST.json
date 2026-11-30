@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "project": "Twinsen Radio independent source candidate",
-  "gitHead": "a97fc33f56d37444b5698fb866ed9346d111e1a7",
+  "gitHead": "c8d41115ac0dad5fd6557290a96fff2e7ada3e97",
   "workingTree": "clean",
   "hashAlgorithm": "SHA-256",
   "selfHashExcluded": true,
@@ -992,8 +992,8 @@
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneStationAdapter.kt",
-      "size": 23127,
-      "sha256": "070c2f10fdbb424a601663e2cb8eaa2221744058ace05bb5c26410516b9a42ed"
+      "size": 24525,
+      "sha256": "14d619c21f3d99b7ab02c5f176e01a438073637f181c3583dcad5e4a43ee2432"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneStationArtwork.kt",
@@ -1002,8 +1002,8 @@
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneStationArtworkCache.kt",
-      "size": 7104,
-      "sha256": "7ab19b9e747c965207d074cdb659771f5af97fb909d20974395b720ca5edb94a"
+      "size": 7600,
+      "sha256": "b4fad4ccdcbef1671d0ef27e25cc9b9268f1ca3a0f299bc1ae2914ff9e86df1d"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneUi.kt",
@@ -1572,8 +1572,8 @@
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneStationAdapterUpdateTest.kt",
-      "size": 9702,
-      "sha256": "58fc3155a6c750716562d11f93338656608c91ac419d5ce9ccac68df2c99d724"
+      "size": 11281,
+      "sha256": "855601b90581d1e9f8cf59d94407c536fb4242abe47f469d91581784b0f0a865"
     },
     {
       "path": "app/src/testPhone/resources/phone_shuffle_A_reference.png",
@@ -1658,7 +1658,7 @@
     {
       "path": "gradle.properties",
       "size": 295,
-      "sha256": "29561416446a1c647611c91f409ad0649a5655c14afd31f76efccdbf4aa19cd3"
+      "sha256": "a3a3ab81c1e3f3cb22f09962abbe66077953528a89d3fb35e905e89b9a787559"
     },
     {
       "path": "gradle/wrapper/gradle-wrapper.jar",
