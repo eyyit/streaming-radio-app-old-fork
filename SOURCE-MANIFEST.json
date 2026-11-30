@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "project": "Twinsen Radio independent source candidate",
-  "gitHead": "0b88253a05d04255352e9fb1ed069733c9be9bcb",
+  "gitHead": "6a9a00ca72879ebd4498fb7c8a7484c487e8e44b",
   "workingTree": "clean",
   "hashAlgorithm": "SHA-256",
   "selfHashExcluded": true,
@@ -932,8 +932,8 @@
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastReceiverDialog.kt",
-      "size": 47732,
-      "sha256": "1ab5b1012ac6601a562654f782da3b7d7ce3a1a2a49ab873f984edfab00eef34"
+      "size": 48675,
+      "sha256": "0ed874acfe8e741b9198045b5d39c3c13db738e64c0bd20f66f9a47bc9947969"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastRouting.kt",
