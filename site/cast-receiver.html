@@ -331,6 +331,8 @@
       let reconnectAttempt = 0;
       let reconnectTimer = null;
       let userStoppedOrPaused = false;
+      let isInternalRetryLoad = false;
+      let currentStationId = "";
       let currentArtworkUrl = "";
 
       function isSafeHttpsUrl(url) {
@@ -425,9 +427,17 @@
             lastLoadRequest.media.contentUrl = nextUrl;
           }
           lastLoadRequest.autoplay = true;
+          isInternalRetryLoad = true;
           try {
-            playerManager.load(lastLoadRequest);
+            const result = playerManager.load(lastLoadRequest);
+            isInternalRetryLoad = false;
+            if (result && typeof result.catch === "function") {
+              result.catch(function () {
+                scheduleReconnect(playerManager);
+              });
+            }
           } catch (_e) {
+            isInternalRetryLoad = false;
             scheduleReconnect(playerManager);
           }
         }, delayMs);
@@ -443,10 +453,9 @@
         options.customNamespaces[NAMESPACE] = cast.framework.system.MessageType.JSON;
       }
       options.supportedCommands =
-        (cast.framework.messages.Command.ALL_BASIC_MEDIA ||
-          (cast.framework.messages.Command.PAUSE |
-            cast.framework.messages.Command.STREAM_VOLUME |
-            cast.framework.messages.Command.STREAM_MUTE)) |
+        cast.framework.messages.Command.PAUSE |
+        cast.framework.messages.Command.STREAM_VOLUME |
+        cast.framework.messages.Command.STREAM_MUTE |
         (cast.framework.messages.Command.STREAM_TRANSFER || 0);
 
       if (toggleBtnEl) {
@@ -466,20 +475,37 @@
       playerManager.setMessageInterceptor(
         cast.framework.messages.MessageType.LOAD,
         function (loadRequestData) {
-          clearReconnectTimer();
-          reconnectAttempt = 0;
-          userStoppedOrPaused = false;
+          if (!isInternalRetryLoad) {
+            clearReconnectTimer();
+            reconnectAttempt = 0;
+            userStoppedOrPaused = false;
+          }
           if (loadRequestData && loadRequestData.media) {
             const media = loadRequestData.media;
             media.streamType = cast.framework.messages.StreamType.LIVE;
+            media.duration = -1;
             const primaryUrl = media.contentUrl || media.contentId || "";
             const custom = media.customData || {};
-            const extra = Array.isArray(custom.fallbackUrls) ? custom.fallbackUrls : [];
-            fallbackUrls = [primaryUrl].concat(extra.filter(function (u) {
-              return typeof u === "string" && u && u !== primaryUrl;
-            }));
-            activeUrlIndex = 0;
+            if (!isInternalRetryLoad) {
+              const extra = Array.isArray(custom.fallbackUrls) ? custom.fallbackUrls : [];
+              fallbackUrls = [primaryUrl].concat(extra.filter(function (u) {
+                return typeof u === "string" && u && u !== primaryUrl;
+              }));
+              activeUrlIndex = 0;
+            }
+            currentStationId = typeof custom.stationId === "string" ? custom.stationId : "";
             lastLoadRequest = loadRequestData;
+
+            if (playerManager.addSupportedMediaCommands) {
+              playerManager.addSupportedMediaCommands(
+                cast.framework.messages.Command.PAUSE |
+                  (cast.framework.messages.Command.STREAM_TRANSFER || 0),
+                true
+              );
+            }
+            if (playerManager.removeSupportedMediaCommands && cast.framework.messages.Command.SEEK) {
+              playerManager.removeSupportedMediaCommands(cast.framework.messages.Command.SEEK, true);
+            }
 
             const meta = media.metadata || {};
             const firstImg = Array.isArray(meta.images) && meta.images.length > 0 ? meta.images[0].url : "";
@@ -491,7 +517,7 @@
               streamQuality: custom.streamQuality || "",
               artworkUrl: firstImg
             });
-            setStatus("buffering", "Connecting");
+            setStatus("buffering", isInternalRetryLoad ? "Reconnecting..." : "Connecting");
           }
           return loadRequestData;
         }
@@ -540,18 +566,38 @@
 
       if (context.addCustomMessageListener) {
         context.addCustomMessageListener(NAMESPACE, function (event) {
-          const data = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
+          let data;
+          try {
+            data = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
+          } catch (_e) {
+            return;
+          }
           if (!data || typeof data !== "object") return;
+          const info = playerManager.getMediaInformation && playerManager.getMediaInformation();
+          const activeStationId = (info && info.customData && info.customData.stationId) || currentStationId;
+          if (activeStationId && typeof data.stationId === "string" && data.stationId && data.stationId !== activeStationId) {
+            return;
+          }
           renderDisplay(data);
           // Sync updated track metadata into CAF MediaInformation so Nest Hub / Google Home cards stay current.
           try {
-            const info = playerManager.getMediaInformation && playerManager.getMediaInformation();
             if (info && info.metadata) {
               if (data.title) info.metadata.title = data.title;
               if (typeof data.artist === "string") info.metadata.artist = data.artist;
               if (data.stationName) info.metadata.subtitle = data.stationName;
-              if (isSafeHttpsUrl(data.artworkUrl)) {
-                info.metadata.images = [{ url: data.artworkUrl.trim() }];
+              if (Object.prototype.hasOwnProperty.call(data, "subtitle")) {
+                info.metadata.albumName = typeof data.subtitle === "string" ? data.subtitle : "";
+              }
+              if (Object.prototype.hasOwnProperty.call(data, "artworkUrl")) {
+                info.metadata.images = isSafeHttpsUrl(data.artworkUrl)
+                  ? [{ url: data.artworkUrl.trim() }]
+                  : [];
+              }
+              if (info.customData && typeof info.customData === "object") {
+                if (data.stationName) info.customData.stationName = data.stationName;
+                if (Object.prototype.hasOwnProperty.call(data, "streamQuality")) {
+                  info.customData.streamQuality = typeof data.streamQuality === "string" ? data.streamQuality : "";
+                }
               }
               if (playerManager.setMediaInformation) {
                 playerManager.setMediaInformation(info, true);

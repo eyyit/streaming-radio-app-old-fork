@@ -519,7 +519,7 @@ class PhoneCastResilienceTest {
     }
 
     @Test
-    fun metadataPollerParsesIcyFramesAndFormatsQuality() {
+    fun metadataPollerParsesIcyFramesAndExactCodecs() {
         assertEquals(
             "Miles Davis - So What",
             PhoneCastMetadataPoller.parseStreamTitle("StreamTitle='Miles Davis - So What';StreamUrl='';")
@@ -530,6 +530,22 @@ class PhoneCastResilienceTest {
                 PhoneCastMetadataPoller.codecFromContentType("audio/mpeg; charset=utf-8"),
                 128
             )
+        )
+        assertEquals(
+            "HLS",
+            PhoneCastMetadataPoller.codecFromContentType("application/vnd.apple.mpegurl")
+        )
+        assertEquals(
+            "HLS",
+            PhoneCastMetadataPoller.codecFromContentType("application/x-mpegurl")
+        )
+        assertEquals(
+            "MP4",
+            PhoneCastMetadataPoller.codecFromContentType("audio/mp4")
+        )
+        assertEquals(
+            "OGG",
+            PhoneCastMetadataPoller.codecFromContentType("audio/ogg")
         )
         assertEquals(
             "AAC+",
@@ -547,6 +563,67 @@ class PhoneCastResilienceTest {
             "Bill Evans - Waltz for Debby",
             PhoneCastMetadataPoller.readFirstIcyTitle(stream, 16)
         )
+    }
+
+    @Test
+    fun metadataPollerDiscardsStaleFetchAndRespectsArtworkToggleAndRetry() {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val dispatcher = kotlinx.coroutines.Dispatchers.Unconfined
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + dispatcher)
+        var onlineArt = true
+        var nowMs = 1_000L
+        var lookupCalls = 0
+        val lookupGate = kotlinx.coroutines.CompletableDeferred<net.mspanc.twinsenradio.playback.CoverArtLookup.CatalogLookupResult>()
+        var updates = 0
+        val poller = PhoneCastMetadataPoller(
+            context = context,
+            scope = scope,
+            onMetadataUpdated = { updates++ },
+            ioDispatcher = dispatcher,
+            clockMs = { nowMs },
+            pollIntervalMs = 10_000L,
+            isOnlineArtworkEnabled = { onlineArt },
+            fetchSample = { url, _ ->
+                if (url.endsWith("a.mp3")) {
+                    PhoneCastMetadataPoller.IcySample("Miles Davis - So What", 128, "MP3")
+                } else {
+                    PhoneCastMetadataPoller.IcySample("John Coltrane - Naima", 192, "AAC")
+                }
+            },
+            lookupCoverArt = { _, _ ->
+                lookupCalls++
+                lookupGate.await()
+            }
+        )
+
+        val stA = station("a", "https://radio.test/a.mp3")
+        val stB = station("b", "https://radio.test/b.mp3")
+        poller.sync(true, stA, stA.stream)
+        assertEquals("So What", poller.snapshotFor("a", stA.stream)?.nowPlaying?.songTitle)
+        assertEquals("MP3 · 128 kbps", poller.snapshotFor("a", stA.stream)?.qualityLabel)
+
+        // Toggle online artwork off while lookup is suspended, then complete lookup.
+        onlineArt = false
+        lookupGate.complete(
+            net.mspanc.twinsenradio.playback.CoverArtLookup.CatalogLookupResult.Found(
+                net.mspanc.twinsenradio.playback.CoverArtLookup.TrackInfo(
+                    artworkUrl = "https://art.test/so-what.jpg",
+                    album = "Kind of Blue",
+                    year = 1959,
+                    isSingle = false
+                )
+            )
+        )
+        assertEquals(null, poller.snapshotFor("a", stA.stream)?.coverArtUrl)
+
+        // Switching to station B invalidates A's snapshot cleanly.
+        poller.sync(true, stB, stB.stream)
+        assertEquals(null, poller.snapshotFor("a", stA.stream))
+        assertEquals("Naima", poller.snapshotFor("b", stB.stream)?.nowPlaying?.songTitle)
+        assertEquals("AAC · 192 kbps", poller.snapshotFor("b", stB.stream)?.qualityLabel)
+        poller.stop()
+        assertTrue(updates >= 2)
+        assertEquals(1, lookupCalls)
     }
 
     @Test

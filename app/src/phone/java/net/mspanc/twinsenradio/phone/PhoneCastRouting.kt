@@ -129,38 +129,48 @@ class PhoneCastRouting private constructor(private val context: Context) {
     }
 
     private fun nowPlayingPayload(): PhoneCastController.NowPlayingCastPayload? {
-        val stationId = PlaybackStatusBus.stationId.value
+        val stationId = controller.activeLoadedStationId()
+            ?: PlaybackStatusBus.stationId.value
             ?: local?.currentMediaItem?.mediaId?.let(net.mspanc.twinsenradio.data.Station::idFromMediaId)
             ?: return null
         val station = repo.byId(stationId) ?: return null
+        val loadedUri = controller.activeLoadedUri()
+        val polled = castMetadataPoller.snapshotFor(station.id, loadedUri)
+        val busMatchesStation = PlaybackStatusBus.stationId.value == station.id
+        val nowPlaying = polled?.nowPlaying
+            ?: if (busMatchesStation) PlaybackStatusBus.nowPlaying.value.takeUnless { PlaybackStatusBus.joining() } else null
+        val trackInfo = polled?.trackInfo
+            ?: if (busMatchesStation) PlaybackStatusBus.trackInfo.value else null
+        val onAir = if (busMatchesStation) PlaybackStatusBus.onAir.value else null
         val text = MetadataFactory.forPhone(
-            PlaybackStatusBus.nowPlaying.value.takeUnless { PlaybackStatusBus.joining() },
-            PlaybackStatusBus.trackInfo.value,
-            PlaybackStatusBus.onAir.value,
+            nowPlaying,
+            trackInfo,
+            onAir,
             prefs.presentation,
             prefs.enrichWithYear
         )
+        val onlineArt = prefs.onlineArtworkEnabled
         val artworkUrl = listOfNotNull(
-            PlaybackStatusBus.coverArtUrl.value,
-            PlaybackStatusBus.trackInfo.value?.artworkUrl,
+            if (onlineArt) polled?.coverArtUrl else null,
+            if (onlineArt) trackInfo?.artworkUrl else null,
+            if (onlineArt && busMatchesStation) PlaybackStatusBus.coverArtUrl.value else null,
             station.logoUrl,
             station.standbyArtUrl
         ).firstOrNull { it.trim().startsWith("https://", ignoreCase = true) }
         val subtitle = listOfNotNull(
-            PlaybackStatusBus.trackInfo.value?.album?.takeIf { it.isNotBlank() },
-            PlaybackStatusBus.trackInfo.value?.year?.takeIf { it > 0 }?.toString(),
-            PlaybackStatusBus.onAir.value?.name?.takeIf { it.isNotBlank() }
+            trackInfo?.album?.takeIf { it.isNotBlank() },
+            trackInfo?.year?.takeIf { it > 0 }?.toString(),
+            onAir?.name?.takeIf { it.isNotBlank() }
         ).joinToString(" • ").ifBlank { null }
-        val loadedUri = controller.activeLoadedUri()
         val variant = loadedUri?.let { u -> station.variants().firstOrNull { it.url == u } }
-        val streamQuality = PlaybackStatusBus.quality.value?.technicalLabel()?.takeIf { it.isNotBlank() }
-            ?: castMetadataPoller.latestQualityLabel
+        val streamQuality = polled?.qualityLabel
             ?: PhoneCastMetadataPoller.formatQuality(
                 PhoneCastMetadataPoller.codecFromContentType(
                     loadedUri?.let { PhoneCastPolicy.contentType(it, variant?.label.orEmpty()) }
                 ),
                 variant?.kbps ?: 0
             )
+            ?: if (busMatchesStation) PlaybackStatusBus.quality.value?.technicalLabel()?.takeIf { it.isNotBlank() } else null
         return PhoneCastController.NowPlayingCastPayload(
             stationId = station.id,
             stationName = station.name,
@@ -174,13 +184,15 @@ class PhoneCastRouting private constructor(private val context: Context) {
 
     private fun changed() {
         native.sync()
-        val castingAndPlaying = controller.isCasting() && controller.isRemotePlaying()
+        val castingAndPlaying = controller.isCasting() &&
+            controller.isRemotePlaying() &&
+            controller.pendingTargetStationId() == null
         val castStation = controller.activeLoadedStationId()?.let(repo::byId)
         castMetadataPoller.sync(castingAndPlaying, castStation, controller.activeLoadedUri())
-        if (controller.isCasting()) {
+        if (controller.isCasting() && controller.pendingTargetStationId() == null) {
             controller.sendNowPlayingUpdate(nowPlayingPayload())
         }
-        val castStationId = if (castingAndPlaying) {
+        val castStationId = if (controller.isCasting() && controller.isRemotePlaying()) {
             displaySnapshot()?.stationId
         } else null
         listeningTracker.update(castStationId)
