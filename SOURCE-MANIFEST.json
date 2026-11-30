@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "project": "Twinsen Radio independent source candidate",
-  "gitHead": "a6a666207bee86040e972d3501413f93d5d01eb5",
+  "gitHead": "4855f95490aebfa45f28b101f236041ec5d0aaec",
   "workingTree": "clean",
   "hashAlgorithm": "SHA-256",
   "selfHashExcluded": true,
@@ -932,13 +932,18 @@
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastReceiverDialog.kt",
-      "size": 8136,
-      "sha256": "c30f2f28d1938cf412427cc4b033b65f33479e78c6bdfbf46223fcb78dc4b819"
+      "size": 42801,
+      "sha256": "50eae0caf99488a3b215f00172e1391e2b22b8aaf21f4f91151d20de64f5fefc"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastRouting.kt",
-      "size": 12386,
-      "sha256": "b8ca5d1941165290d67478d2c778e973cb1372cc05c141758987142bbc7cc0b6"
+      "size": 12911,
+      "sha256": "7f8e46e8b888f4830da9b6dbcd94f2c2b8c78caa27b6ba232428199ba0c64e31"
+    },
+    {
+      "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastSpeakerState.kt",
+      "size": 6192,
+      "sha256": "14b694deca9cd16bb8bce671cbb6fd94768afb0fe966a378276612d8004352fb"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastUi.kt",
@@ -1061,9 +1066,19 @@
       "sha256": "ba5cbbcb0df987f3e019fa5121689ed6adbdc0aa9cc9f11647f5174cc65977f1"
     },
     {
+      "path": "app/src/phone/res/drawable/phone_ic_close.xml",
+      "size": 372,
+      "sha256": "38b82aaa5468c3a82d34226733a55ec8c396d658f2f5b5e09ed643e2b1199c65"
+    },
+    {
       "path": "app/src/phone/res/drawable/phone_ic_delete.xml",
       "size": 546,
       "sha256": "228340b385589a311c14f62faa2ed358d8302a7a3375f32fe7501b11bf500f03"
+    },
+    {
+      "path": "app/src/phone/res/drawable/phone_ic_phone_device.xml",
+      "size": 384,
+      "sha256": "109149ff540e38f715ea0ccf538dc588bc02208a7d39bb4c391aaa92df54df7d"
     },
     {
       "path": "app/src/phone/res/drawable/phone_ic_settings_gear.xml",
@@ -1071,9 +1086,24 @@
       "sha256": "b8b58bf6368a989d30d79e5752fb68bcf8fdeda0fba4028fe0a611dc3801d221"
     },
     {
+      "path": "app/src/phone/res/drawable/phone_ic_speaker_group.xml",
+      "size": 720,
+      "sha256": "6e904d1822d4cc3e3c78edc0adbd9609881248d9aa7054a6d7e5adce0aa0254a"
+    },
+    {
+      "path": "app/src/phone/res/drawable/phone_ic_speaker.xml",
+      "size": 550,
+      "sha256": "b8de152df26b34107ba14b9560edf77a958981d8d4b5176976c09f3c50726872"
+    },
+    {
       "path": "app/src/phone/res/drawable/phone_ic_track_art_hide.xml",
       "size": 850,
       "sha256": "a599921077477a0f4b5303b92357345e02b5aa3f274a3e2419322ce413415325"
+    },
+    {
+      "path": "app/src/phone/res/drawable/phone_ic_tv_display.xml",
+      "size": 390,
+      "sha256": "3f162fa7eaa97c6c8f9768bbc27c75f8363de47dac1e8c68f2dae16112cf6a3e"
     },
     {
       "path": "app/src/phone/res/drawable/phone_ic_view_expand.xml",
@@ -1084,6 +1114,11 @@
       "path": "app/src/phone/res/drawable/phone_ic_view_restore.xml",
       "size": 432,
       "sha256": "313228c26f5b29693e9089caa3e8301d38a321f9b6b679ed8ec37c24c476b308"
+    },
+    {
+      "path": "app/src/phone/res/drawable/phone_ic_volume.xml",
+      "size": 478,
+      "sha256": "c4e3732da69990c74ac530d34489a29d150f63870edf1e6829cb4412536b1e29"
     },
     {
       "path": "app/src/phone/res/values-v27/themes.xml",
@@ -1556,6 +1591,11 @@
       "sha256": "c1992bfcd6ff567ab98ba106dcd91e66fd7c15aefa7c7cdbefc24fb28b7af05e"
     },
     {
+      "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneCastSpeakerStateTest.kt",
+      "size": 5850,
+      "sha256": "6b77054b2473f4f1b0dd5883327617ae6090eb16610d1b7a3dfdca15e86414ab"
+    },
+    {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneDiagnosticLogTest.kt",
       "size": 5775,
       "sha256": "5130b1d9fa32797b53728754f791322bbb38b03837dde3d9eb9a5cb422889163"
@@ -1678,7 +1718,7 @@
     {
       "path": "gradle.properties",
       "size": 295,
-      "sha256": "a9b16c56242ddaea625f9c607c9e95b258faec6509050c9b699c99ce071e75b5"
+      "sha256": "d9da6aefbde22e87f8a4118673aead0681c337756b9b8a27efe31274f3c23e86"
     },
     {
       "path": "gradle/wrapper/gradle-wrapper.jar",
