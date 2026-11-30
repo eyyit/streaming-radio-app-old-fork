@@ -134,6 +134,7 @@ class PhoneCastController(
     private var mayLoadForSession = false
     private var castButton: WeakReference<MediaRouteButton>? = null
     private var failedUri: String? = null
+    private var lastLoggedRemoteStatus: String? = null
     private var lastSentNowPlayingJson: String? = null
 
     private data class PlaybackTarget(val mediaId: String?, val uri: String?)
@@ -703,6 +704,11 @@ class PhoneCastController(
                 }
                 if (statusResolvedGeneration == statusGeneration) {
                     val status = client.mediaStatus
+                    val statusSummary = "state=${status?.playerState} idle=${status?.idleReason} cmds=${status?.supportedMediaCommands}"
+                    if (statusSummary != lastLoggedRemoteStatus) {
+                        lastLoggedRemoteStatus = statusSummary
+                        PhoneDiagnosticLog.record("CastStatus", statusSummary)
+                    }
                     val receiverIdle = status?.playerState == MediaStatus.PLAYER_STATE_IDLE ||
                         (status == null && client.mediaInfo == null &&
                             runCatching { !client.hasMediaSession() }.getOrDefault(false))

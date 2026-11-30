@@ -331,7 +331,9 @@
       let reconnectAttempt = 0;
       let reconnectTimer = null;
       let userStoppedOrPaused = false;
+      let pausedAtMs = 0;
       let isInternalRetryLoad = false;
+      let loadGeneration = 0;
       let currentStationId = "";
       let currentArtworkUrl = "";
 
@@ -406,8 +408,9 @@
         }
       }
 
-      function scheduleReconnect(playerManager) {
-        if (userStoppedOrPaused || !lastLoadRequest || !lastLoadRequest.media) return;
+      function scheduleReconnect(playerManager, expectedGeneration) {
+        const gen = typeof expectedGeneration === "number" ? expectedGeneration : loadGeneration;
+        if (gen !== loadGeneration || userStoppedOrPaused || !lastLoadRequest || !lastLoadRequest.media) return;
         if (reconnectAttempt >= RECONNECT_DELAYS_MS.length) {
           setStatus("paused", "Stream unavailable");
           return;
@@ -418,7 +421,7 @@
         clearReconnectTimer();
         reconnectTimer = setTimeout(function () {
           reconnectTimer = null;
-          if (userStoppedOrPaused || !lastLoadRequest || !lastLoadRequest.media) return;
+          if (gen !== loadGeneration || userStoppedOrPaused || !lastLoadRequest || !lastLoadRequest.media) return;
           // Cycle to a fallback variant URL after 2 consecutive failures if available.
           if (fallbackUrls.length > 1 && reconnectAttempt >= 2) {
             activeUrlIndex = (activeUrlIndex + 1) % fallbackUrls.length;
@@ -426,21 +429,50 @@
             lastLoadRequest.media.contentId = nextUrl;
             lastLoadRequest.media.contentUrl = nextUrl;
           }
-          lastLoadRequest.autoplay = true;
+          const retryRequest = {
+            media: lastLoadRequest.media,
+            autoplay: true,
+            currentTime: 0
+          };
           isInternalRetryLoad = true;
           try {
-            const result = playerManager.load(lastLoadRequest);
+            const result = playerManager.load(retryRequest);
             isInternalRetryLoad = false;
             if (result && typeof result.catch === "function") {
               result.catch(function () {
-                scheduleReconnect(playerManager);
+                scheduleReconnect(playerManager, gen);
               });
             }
           } catch (_e) {
             isInternalRetryLoad = false;
-            scheduleReconnect(playerManager);
+            scheduleReconnect(playerManager, gen);
           }
         }, delayMs);
+      }
+
+      function reloadLiveEdge(playerManager) {
+        if (!lastLoadRequest || !lastLoadRequest.media) return false;
+        const gen = loadGeneration;
+        const reloadRequest = {
+          media: lastLoadRequest.media,
+          autoplay: true,
+          currentTime: 0
+        };
+        isInternalRetryLoad = true;
+        try {
+          const result = playerManager.load(reloadRequest);
+          isInternalRetryLoad = false;
+          if (result && typeof result.catch === "function") {
+            result.catch(function () {
+              scheduleReconnect(playerManager, gen);
+            });
+          }
+          return true;
+        } catch (_e) {
+          isInternalRetryLoad = false;
+          scheduleReconnect(playerManager, gen);
+          return true;
+        }
       }
 
       const context = cast.framework.CastReceiverContext.getInstance();
@@ -475,18 +507,25 @@
       playerManager.setMessageInterceptor(
         cast.framework.messages.MessageType.LOAD,
         function (loadRequestData) {
-          if (!isInternalRetryLoad) {
+          const retryLoad = isInternalRetryLoad;
+          if (!retryLoad) {
+            loadGeneration += 1;
             clearReconnectTimer();
             reconnectAttempt = 0;
             userStoppedOrPaused = false;
+            pausedAtMs = 0;
           }
           if (loadRequestData && loadRequestData.media) {
             const media = loadRequestData.media;
             media.streamType = cast.framework.messages.StreamType.LIVE;
             media.duration = -1;
+            if (cast.framework.messages.MediaCategory) {
+              media.mediaCategory = cast.framework.messages.MediaCategory.AUDIO;
+            }
+            loadRequestData.currentTime = 0;
             const primaryUrl = media.contentUrl || media.contentId || "";
             const custom = media.customData || {};
-            if (!isInternalRetryLoad) {
+            if (!retryLoad) {
               const extra = Array.isArray(custom.fallbackUrls) ? custom.fallbackUrls : [];
               fallbackUrls = [primaryUrl].concat(extra.filter(function (u) {
                 return typeof u === "string" && u && u !== primaryUrl;
@@ -517,17 +556,50 @@
               streamQuality: custom.streamQuality || "",
               artworkUrl: firstImg
             });
-            setStatus("buffering", isInternalRetryLoad ? "Reconnecting..." : "Connecting");
+            setStatus("buffering", retryLoad ? "Reconnecting..." : "Connecting");
           }
           return loadRequestData;
         }
       );
+
+      if (playerManager.setMessageInterceptor && cast.framework.messages.MessageType.PAUSE) {
+        playerManager.setMessageInterceptor(
+          cast.framework.messages.MessageType.PAUSE,
+          function (pauseData) {
+            userStoppedOrPaused = true;
+            pausedAtMs = Date.now();
+            clearReconnectTimer();
+            setStatus("paused", "Paused");
+            return pauseData;
+          }
+        );
+      }
+
+      if (playerManager.setMessageInterceptor && cast.framework.messages.MessageType.PLAY) {
+        playerManager.setMessageInterceptor(
+          cast.framework.messages.MessageType.PLAY,
+          function (playData) {
+            const wasPausedMs = pausedAtMs > 0 ? Date.now() - pausedAtMs : 0;
+            const state = playerManager.getPlayerState && playerManager.getPlayerState();
+            userStoppedOrPaused = false;
+            pausedAtMs = 0;
+            clearReconnectTimer();
+            if ((wasPausedMs >= 10000 || state === "IDLE") && lastLoadRequest && lastLoadRequest.media) {
+              setStatus("buffering", "Connecting");
+              reloadLiveEdge(playerManager);
+              return null;
+            }
+            return playData;
+          }
+        );
+      }
 
       if (playerManager.setMessageInterceptor && cast.framework.messages.MessageType.STOP) {
         playerManager.setMessageInterceptor(
           cast.framework.messages.MessageType.STOP,
           function (stopData) {
             userStoppedOrPaused = true;
+            pausedAtMs = Date.now();
             clearReconnectTimer();
             setStatus("paused", "Stopped");
             return stopData;
@@ -541,6 +613,7 @@
           playerManager.addEventListener(E.PLAYING, function () {
             reconnectAttempt = 0;
             userStoppedOrPaused = false;
+            pausedAtMs = 0;
             clearReconnectTimer();
             setStatus("playing", "Live");
           });
@@ -553,13 +626,21 @@
         if (E.PAUSE) {
           playerManager.addEventListener(E.PAUSE, function () {
             userStoppedOrPaused = true;
+            if (!pausedAtMs) pausedAtMs = Date.now();
             clearReconnectTimer();
             setStatus("paused", "Paused");
           });
         }
+        if (E.MEDIA_FINISHED) {
+          playerManager.addEventListener(E.MEDIA_FINISHED, function () {
+            if (!userStoppedOrPaused) {
+              scheduleReconnect(playerManager, loadGeneration);
+            }
+          });
+        }
         if (E.ERROR) {
           playerManager.addEventListener(E.ERROR, function () {
-            scheduleReconnect(playerManager);
+            scheduleReconnect(playerManager, loadGeneration);
           });
         }
       }

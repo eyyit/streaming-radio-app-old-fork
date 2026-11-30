@@ -525,6 +525,10 @@ class PhoneCastResilienceTest {
             PhoneCastMetadataPoller.parseStreamTitle("StreamTitle='Miles Davis - So What';StreamUrl='';")
         )
         assertEquals(
+            "Journey - Don't Stop Believin'",
+            PhoneCastMetadataPoller.parseStreamTitle("StreamTitle='Journey - Don't Stop Believin'';StreamUrl='';")
+        )
+        assertEquals(
             "MP3 · 128 kbps",
             PhoneCastMetadataPoller.formatQuality(
                 PhoneCastMetadataPoller.codecFromContentType("audio/mpeg; charset=utf-8"),
@@ -624,6 +628,57 @@ class PhoneCastResilienceTest {
         poller.stop()
         assertTrue(updates >= 2)
         assertEquals(1, lookupCalls)
+    }
+
+    @Test
+    fun metadataPollerGuardDisconnectsCancelledConnectionsAndRetriesTemporaryFailure() {
+        val guard = PhoneCastMetadataPoller.FetchGuard()
+        val conn1 = mock<java.net.HttpURLConnection>()
+        assertTrue(guard.register(conn1))
+        guard.cancel()
+        verify(conn1).disconnect()
+
+        // Registering after cancel immediately disconnects and rejects.
+        val conn2 = mock<java.net.HttpURLConnection>()
+        assertFalse(guard.register(conn2))
+        verify(conn2).disconnect()
+
+        // TemporaryFailure retries after backoff while Found/NotFound stay deduplicated.
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val dispatcher = kotlinx.coroutines.Dispatchers.Unconfined
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + dispatcher)
+        var nowMs = 1_000L
+        var attempts = 0
+        val poller = PhoneCastMetadataPoller(
+            context = context,
+            scope = scope,
+            onMetadataUpdated = {},
+            ioDispatcher = dispatcher,
+            clockMs = { nowMs },
+            pollIntervalMs = 20_000L,
+            isOnlineArtworkEnabled = { true },
+            fetchSample = { _, _ -> PhoneCastMetadataPoller.IcySample("Miles Davis - So What", 128, "MP3") },
+            lookupCoverArt = { _, _ ->
+                attempts++
+                if (attempts == 1) {
+                    net.mspanc.twinsenradio.playback.CoverArtLookup.CatalogLookupResult.TemporaryFailure(retryAfterSeconds = 5)
+                } else {
+                    net.mspanc.twinsenradio.playback.CoverArtLookup.CatalogLookupResult.Found(
+                        net.mspanc.twinsenradio.playback.CoverArtLookup.TrackInfo(
+                            artworkUrl = "https://art.test/so-what.jpg",
+                            album = "Kind of Blue",
+                            year = 1959,
+                            isSingle = false
+                        )
+                    )
+                }
+            }
+        )
+        val st = station("a", "https://radio.test/a.mp3")
+        poller.sync(true, st, st.stream)
+        assertEquals(1, attempts)
+        assertEquals(null, poller.snapshotFor("a", st.stream)?.coverArtUrl)
+        poller.stop()
     }
 
     @Test

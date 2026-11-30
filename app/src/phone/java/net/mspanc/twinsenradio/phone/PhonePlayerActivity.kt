@@ -132,17 +132,25 @@ class PhonePlayerActivity : PhonePlaybackActivity() {
 
     override fun renderContent() {
         if (!::art.isInitialized) return
-        val cast = PhoneCastRouting.get(applicationContext).displaySnapshot()
+        val routing = PhoneCastRouting.get(applicationContext)
+        val cast = routing.displaySnapshot()
         val shown = if (cast != null) cast.stationId?.let(repo::byId) else shownStation()
-        val text = trackText()
-        val localMetadataMatchesCast = cast == null ||
+        val castMeta = activeCastMetadata(shown?.id)
+        val text = trackText(shown?.id)
+        val hasMetadataForShown = cast == null ||
+            castMeta?.nowPlaying != null ||
             (cast.stationId != null && cast.stationId == PlaybackStatusBus.stationId.value)
-        val artistText = text.artist.takeIf { localMetadataMatchesCast }.orEmpty()
-        val quality = PlaybackStatusBus.quality.value?.technicalLabel()
-            .takeIf { localMetadataMatchesCast }
+        val artistText = text.artist.takeIf { hasMetadataForShown }.orEmpty()
+        val quality = if (cast != null) {
+            routing.activeCastQuality(shown?.id)
+                ?: PlaybackStatusBus.quality.value?.technicalLabel()
+                    .takeIf { cast.stationId != null && cast.stationId == PlaybackStatusBus.stationId.value }
+        } else {
+            PlaybackStatusBus.quality.value?.technicalLabel()
+        }
         val output = cast?.let { "Casting to ${it.receiverName}" } ?: collectionLabel()
-        loadArt(art, shown, localMetadataMatchesCast, shown?.name ?: cast?.title)
-        val titleText = if (cast != null && !localMetadataMatchesCast) {
+        loadArt(art, shown, hasMetadataForShown, shown?.name ?: cast?.title)
+        val titleText = if (cast != null && !hasMetadataForShown) {
             cast.title ?: shown?.name ?: "Casting"
         } else text.title.ifBlank { shown?.name ?: cast?.title ?: "Add a playlist to start" }
         val stationText = (shown?.name ?: cast?.title)?.let { "Station: $it" }.orEmpty()

@@ -51,12 +51,16 @@ class PhoneCastRouting private constructor(private val context: Context) {
         nowMs = { android.os.SystemClock.elapsedRealtime() }
     )
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val castMetadataPoller = PhoneCastMetadataPoller(context, scope) {
-        if (controller.isCasting()) {
-            controller.sendNowPlayingUpdate(nowPlayingPayload())
+    private val castMetadataPoller = PhoneCastMetadataPoller(
+        context = context,
+        scope = scope,
+        onMetadataUpdated = {
+            if (controller.isCasting() && controller.pendingTargetStationId() == null) {
+                controller.sendNowPlayingUpdate(nowPlayingPayload())
+            }
+            listeners.toList().forEach { it() }
         }
-        listeners.toList().forEach { it() }
-    }
+    )
     val controller = PhoneCastController(
         activity = context,
         localController = { local },
@@ -128,6 +132,27 @@ class PhoneCastRouting private constructor(private val context: Context) {
         controller.onStart()
     }
 
+    internal fun activeCastMetadata(stationId: String?): PhoneCastMetadataPoller.CastPolledMetadata? {
+        if (stationId.isNullOrBlank()) return null
+        if (!controller.isCasting() || controller.pendingTargetStationId() != null) return null
+        return castMetadataPoller.snapshotFor(stationId, controller.activeLoadedUri())
+    }
+
+    internal fun activeCastQuality(stationId: String?): String? {
+        if (stationId.isNullOrBlank()) return null
+        if (!controller.isCasting() || controller.pendingTargetStationId() != null) return null
+        val loadedUri = controller.activeLoadedUri()
+        castMetadataPoller.snapshotFor(stationId, loadedUri)?.qualityLabel?.let { return it }
+        val station = repo.byId(stationId) ?: return null
+        val variant = loadedUri?.let { u -> station.variants().firstOrNull { it.url == u } }
+        return PhoneCastMetadataPoller.formatQuality(
+            PhoneCastMetadataPoller.codecFromContentType(
+                loadedUri?.let { PhoneCastPolicy.contentType(it, variant?.label.orEmpty()) }
+            ),
+            variant?.kbps ?: 0
+        )
+    }
+
     private fun nowPlayingPayload(): PhoneCastController.NowPlayingCastPayload? {
         val stationId = controller.activeLoadedStationId()
             ?: PlaybackStatusBus.stationId.value
@@ -137,10 +162,19 @@ class PhoneCastRouting private constructor(private val context: Context) {
         val loadedUri = controller.activeLoadedUri()
         val polled = castMetadataPoller.snapshotFor(station.id, loadedUri)
         val busMatchesStation = PlaybackStatusBus.stationId.value == station.id
-        val nowPlaying = polled?.nowPlaying
-            ?: if (busMatchesStation) PlaybackStatusBus.nowPlaying.value.takeUnless { PlaybackStatusBus.joining() } else null
-        val trackInfo = polled?.trackInfo
-            ?: if (busMatchesStation) PlaybackStatusBus.trackInfo.value else null
+        val polledTrack = polled?.nowPlaying
+        val busTrack = if (busMatchesStation) {
+            PlaybackStatusBus.nowPlaying.value.takeUnless { PlaybackStatusBus.joining() }
+        } else null
+        // When the poller has observed a track, never borrow mismatched artwork/album from the paused local bus.
+        val busMatchesPolledTrack = busMatchesStation &&
+            (polledTrack == null || (busTrack != null && busTrack.raw == polledTrack.raw))
+        val nowPlaying = polledTrack ?: busTrack
+        val trackInfo = if (polledTrack != null) {
+            polled.trackInfo ?: if (busMatchesPolledTrack) PlaybackStatusBus.trackInfo.value else null
+        } else if (busMatchesStation) {
+            PlaybackStatusBus.trackInfo.value
+        } else null
         val onAir = if (busMatchesStation) PlaybackStatusBus.onAir.value else null
         val text = MetadataFactory.forPhone(
             nowPlaying,
@@ -153,7 +187,7 @@ class PhoneCastRouting private constructor(private val context: Context) {
         val artworkUrl = listOfNotNull(
             if (onlineArt) polled?.coverArtUrl else null,
             if (onlineArt) trackInfo?.artworkUrl else null,
-            if (onlineArt && busMatchesStation) PlaybackStatusBus.coverArtUrl.value else null,
+            if (onlineArt && busMatchesPolledTrack) PlaybackStatusBus.coverArtUrl.value else null,
             station.logoUrl,
             station.standbyArtUrl
         ).firstOrNull { it.trim().startsWith("https://", ignoreCase = true) }

@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -14,11 +15,14 @@ import net.mspanc.twinsenradio.data.Prefs
 import net.mspanc.twinsenradio.data.Station
 import net.mspanc.twinsenradio.net.SafeHttp
 import net.mspanc.twinsenradio.playback.CoverArtLookup
+import net.mspanc.twinsenradio.playback.IcyArtworkParser
 import net.mspanc.twinsenradio.playback.NowPlaying
+import net.mspanc.twinsenradio.playback.StreamArtworkPolicy
 import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -35,16 +39,68 @@ internal class PhoneCastMetadataPoller(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val pollIntervalMs: Long = POLL_INTERVAL_MS,
+    private val fetchDeadlineMs: Long = TOTAL_DEADLINE_MS,
     private val isOnlineArtworkEnabled: () -> Boolean = { Prefs(context).onlineArtworkEnabled },
-    private val fetchSample: (String, AtomicReference<HttpURLConnection?>) -> IcySample? =
-        { url, ref -> fetchIcySample(url, ref) },
+    private val fetchSample: (String, FetchGuard) -> IcySample? =
+        { url, guard -> fetchIcySample(url, guard, fetchDeadlineMs) },
     private val lookupCoverArt: suspend (String, String) -> CoverArtLookup.CatalogLookupResult =
         { artist, song -> CoverArtLookup.findDetailed(artist, song) }
 ) {
+    /** Generation-scoped cancellation & connection ownership guard. */
+    internal class FetchGuard {
+        private val cancelled = AtomicBoolean(false)
+        private val connRef = AtomicReference<HttpURLConnection?>()
+        private val childRef = AtomicReference<FetchGuard?>()
+
+        fun isCancelled(): Boolean = cancelled.get()
+
+        fun attachChild(child: FetchGuard?): Boolean {
+            if (cancelled.get()) {
+                child?.cancel()
+                return false
+            }
+            val prev = childRef.getAndSet(child)
+            if (prev !== child) prev?.cancel()
+            if (cancelled.get()) {
+                childRef.getAndSet(null)?.cancel()
+                child?.cancel()
+                return false
+            }
+            return true
+        }
+
+        fun register(conn: HttpURLConnection): Boolean {
+            if (cancelled.get()) {
+                runCatching { conn.disconnect() }
+                return false
+            }
+            connRef.set(conn)
+            if (cancelled.get()) {
+                connRef.compareAndSet(conn, null)
+                runCatching { conn.disconnect() }
+                return false
+            }
+            return true
+        }
+
+        fun unregister(conn: HttpURLConnection) {
+            connRef.compareAndSet(conn, null)
+        }
+
+        fun cancel() {
+            cancelled.set(true)
+            childRef.getAndSet(null)?.cancel()
+            connRef.getAndSet(null)?.let { conn ->
+                runCatching { conn.disconnect() }
+            }
+        }
+    }
+
     data class IcySample(
         val streamTitle: String?,
         val bitrateKbps: Int,
-        val codec: String?
+        val codec: String?,
+        val streamArtworkUrl: String? = null
     )
 
     data class CastPolledMetadata(
@@ -57,12 +113,12 @@ internal class PhoneCastMetadataPoller(
     )
 
     private var job: Job? = null
+    private var activeGuard: FetchGuard? = null
     private var activeKey: String? = null
     private var generation: Long = 0L
     private var lastTitleKey: String? = null
     private var resolvedArtworkKey: String? = null
     private var artworkRetryAfterMs: Long = 0L
-    private val activeConnection = AtomicReference<HttpURLConnection?>()
 
     @Volatile
     private var latestSnapshot: CastPolledMetadata? = null
@@ -96,120 +152,154 @@ internal class PhoneCastMetadataPoller(
         }
         stop()
         val gen = ++generation
+        val guard = FetchGuard()
+        activeGuard = guard
         activeKey = key
         latestSnapshot = CastPolledMetadata(stationId = station.id, streamUri = streamUri)
         job = scope.launch {
-            while (isActive && generation == gen && activeKey == key) {
-                try {
-                    val sample = withContext(ioDispatcher) {
-                        fetchSample(streamUri, activeConnection)
-                    }
-                    if (!isActive || generation != gen || activeKey != key) break
-                    if (sample != null) {
-                        var changed = false
-                        val quality = formatQuality(sample.codec, sample.bitrateKbps)
-                        val current = latestSnapshot ?: CastPolledMetadata(station.id, streamUri)
-                        if (quality != null && quality != current.qualityLabel) {
-                            latestSnapshot = current.copy(qualityLabel = quality)
-                            changed = true
-                        }
-                        val rawTitle = sample.streamTitle?.takeIf { it.isNotBlank() }
-                        if (rawTitle != null) {
-                            val now = NowPlaying.parse(rawTitle, station.name)
-                            if (now != null && !now.isControlMarker) {
-                                val titleKey = if (now.isRealSong) {
-                                    "${now.artist.orEmpty()}|${now.songTitle.orEmpty()}"
-                                } else {
-                                    rawTitle
+            try {
+                while (isActive && generation == gen && activeKey == key && !guard.isCancelled()) {
+                    try {
+                        val pollGuard = FetchGuard()
+                        if (!guard.attachChild(pollGuard)) break
+                        val sample = coroutineScope {
+                            val deadlineJob = launch {
+                                delay(fetchDeadlineMs)
+                                pollGuard.cancel()
+                            }
+                            try {
+                                withContext(ioDispatcher) {
+                                    if (pollGuard.isCancelled()) null else fetchSample(streamUri, pollGuard)
                                 }
-                                if (titleKey != lastTitleKey) {
-                                    lastTitleKey = titleKey
-                                    resolvedArtworkKey = null
-                                    artworkRetryAfterMs = 0L
-                                    latestSnapshot = (latestSnapshot ?: CastPolledMetadata(station.id, streamUri)).copy(
-                                        nowPlaying = now,
-                                        coverArtUrl = null,
-                                        trackInfo = null
-                                    )
-                                    changed = true
-                                }
-                                val artist = now.artist?.takeIf { it.isNotBlank() }
-                                val song = now.songTitle?.takeIf { it.isNotBlank() }
-                                if (!isOnlineArtworkEnabled()) {
-                                    val snap = latestSnapshot
-                                    if (snap != null && (snap.coverArtUrl != null || snap.trackInfo != null)) {
-                                        latestSnapshot = snap.copy(coverArtUrl = null, trackInfo = null)
-                                        changed = true
-                                    }
-                                    resolvedArtworkKey = null
-                                } else if (now.isRealSong && artist != null && song != null &&
-                                    resolvedArtworkKey != titleKey && clockMs() >= artworkRetryAfterMs
-                                ) {
-                                    if (changed) {
-                                        onMetadataUpdated()
-                                        changed = false
-                                    }
-                                    val lookup = withContext(ioDispatcher) {
-                                        runCatching { lookupCoverArt(artist, song) }
-                                            .getOrElse { CoverArtLookup.CatalogLookupResult.TemporaryFailure() }
-                                    }
-                                    if (!isActive || generation != gen || activeKey != key || lastTitleKey != titleKey) {
-                                        continue
-                                    }
-                                    // Recheck preference immediately before publishing after suspension.
-                                    if (!isOnlineArtworkEnabled()) {
-                                        val snap = latestSnapshot
-                                        if (snap != null && (snap.coverArtUrl != null || snap.trackInfo != null)) {
-                                            latestSnapshot = snap.copy(coverArtUrl = null, trackInfo = null)
-                                            changed = true
-                                        }
-                                        resolvedArtworkKey = null
-                                    } else {
-                                        when (lookup) {
-                                            is CoverArtLookup.CatalogLookupResult.Found -> {
-                                                resolvedArtworkKey = titleKey
-                                                artworkRetryAfterMs = 0L
-                                                latestSnapshot = (latestSnapshot ?: CastPolledMetadata(station.id, streamUri)).copy(
-                                                    coverArtUrl = lookup.info.artworkUrl,
-                                                    trackInfo = lookup.info
-                                                )
-                                                changed = true
-                                            }
-                                            is CoverArtLookup.CatalogLookupResult.NotFound -> {
-                                                resolvedArtworkKey = titleKey
-                                                artworkRetryAfterMs = 0L
-                                            }
-                                            is CoverArtLookup.CatalogLookupResult.TemporaryFailure -> {
-                                                val retryDelayMs = ((lookup.retryAfterSeconds ?: 0L) * 1000L)
-                                                    .coerceIn(pollIntervalMs, MAX_ARTWORK_BACKOFF_MS)
-                                                artworkRetryAfterMs = clockMs() + retryDelayMs
-                                            }
-                                        }
-                                    }
-                                }
+                            } finally {
+                                deadlineJob.cancel()
+                                pollGuard.cancel()
+                                guard.attachChild(null)
                             }
                         }
-                        if (changed) {
-                            onMetadataUpdated()
+                        if (!isActive || generation != gen || activeKey != key || guard.isCancelled()) break
+                        if (sample != null) {
+                            processSample(station, streamUri, gen, key, guard, sample)
+                        }
+                    } catch (cancel: CancellationException) {
+                        throw cancel
+                    } catch (_: Throwable) {
+                        // Best-effort metadata poll; never interrupt Cast audio.
+                    }
+                    delay(pollIntervalMs)
+                }
+            } finally {
+                guard.cancel()
+            }
+        }
+    }
+
+    private suspend fun processSample(
+        station: Station,
+        streamUri: String,
+        gen: Long,
+        key: String,
+        guard: FetchGuard,
+        sample: IcySample
+    ) {
+        var changed = false
+        val quality = formatQuality(sample.codec, sample.bitrateKbps)
+        val current = latestSnapshot ?: CastPolledMetadata(station.id, streamUri)
+        if (quality != null && quality != current.qualityLabel) {
+            latestSnapshot = current.copy(qualityLabel = quality)
+            changed = true
+        }
+        val rawTitle = sample.streamTitle?.takeIf { it.isNotBlank() }
+        if (rawTitle != null) {
+            val now = NowPlaying.parse(rawTitle, station.name)
+            if (now != null && !now.isControlMarker) {
+                val titleKey = if (now.isRealSong) {
+                    "${now.artist.orEmpty()}|${now.songTitle.orEmpty()}"
+                } else {
+                    rawTitle
+                }
+                val embeddedArt = sample.streamArtworkUrl?.takeIf {
+                    runCatching {
+                        SafeHttp.checkedUrl(it, allowHttp = false, allowedHosts = StreamArtworkPolicy.allowedHosts)
+                    }.isSuccess
+                }
+                if (titleKey != lastTitleKey) {
+                    lastTitleKey = titleKey
+                    resolvedArtworkKey = if (embeddedArt != null && isOnlineArtworkEnabled()) titleKey else null
+                    artworkRetryAfterMs = 0L
+                    latestSnapshot = (latestSnapshot ?: CastPolledMetadata(station.id, streamUri)).copy(
+                        nowPlaying = now,
+                        coverArtUrl = if (isOnlineArtworkEnabled()) embeddedArt else null,
+                        trackInfo = null
+                    )
+                    changed = true
+                }
+                val artist = now.artist?.takeIf { it.isNotBlank() }
+                val song = now.songTitle?.takeIf { it.isNotBlank() }
+                if (!isOnlineArtworkEnabled()) {
+                    val snap = latestSnapshot
+                    if (snap != null && (snap.coverArtUrl != null || snap.trackInfo != null)) {
+                        latestSnapshot = snap.copy(coverArtUrl = null, trackInfo = null)
+                        changed = true
+                    }
+                    resolvedArtworkKey = null
+                } else if (now.isRealSong && artist != null && song != null &&
+                    resolvedArtworkKey != titleKey && clockMs() >= artworkRetryAfterMs
+                ) {
+                    if (changed) {
+                        onMetadataUpdated()
+                        changed = false
+                    }
+                    val lookup = withContext(ioDispatcher) {
+                        runCatching { lookupCoverArt(artist, song) }
+                            .getOrElse { CoverArtLookup.CatalogLookupResult.TemporaryFailure() }
+                    }
+                    if (generation != gen || activeKey != key || lastTitleKey != titleKey || guard.isCancelled()) {
+                        return
+                    }
+                    if (!isOnlineArtworkEnabled()) {
+                        val snap = latestSnapshot
+                        if (snap != null && (snap.coverArtUrl != null || snap.trackInfo != null)) {
+                            latestSnapshot = snap.copy(coverArtUrl = null, trackInfo = null)
+                            changed = true
+                        }
+                        resolvedArtworkKey = null
+                    } else {
+                        when (lookup) {
+                            is CoverArtLookup.CatalogLookupResult.Found -> {
+                                resolvedArtworkKey = titleKey
+                                artworkRetryAfterMs = 0L
+                                latestSnapshot = (latestSnapshot ?: CastPolledMetadata(station.id, streamUri)).copy(
+                                    coverArtUrl = lookup.info.artworkUrl,
+                                    trackInfo = lookup.info
+                                )
+                                changed = true
+                            }
+                            is CoverArtLookup.CatalogLookupResult.NotFound -> {
+                                resolvedArtworkKey = titleKey
+                                artworkRetryAfterMs = 0L
+                            }
+                            is CoverArtLookup.CatalogLookupResult.TemporaryFailure -> {
+                                val retryDelayMs = ((lookup.retryAfterSeconds ?: 0L) * 1000L)
+                                    .coerceIn(pollIntervalMs, MAX_ARTWORK_BACKOFF_MS)
+                                artworkRetryAfterMs = clockMs() + retryDelayMs
+                            }
                         }
                     }
-                } catch (cancel: CancellationException) {
-                    throw cancel
-                } catch (_: Throwable) {
-                    // Best-effort metadata poll; never interrupt Cast audio.
                 }
-                delay(pollIntervalMs)
             }
+        }
+        if (changed) {
+            onMetadataUpdated()
         }
     }
 
     fun stop() {
         generation++
+        activeGuard?.cancel()
+        activeGuard = null
         job?.cancel()
         job = null
-        activeConnection.getAndSet(null)?.let { conn ->
-            runCatching { conn.disconnect() }
-        }
         activeKey = null
         lastTitleKey = null
         resolvedArtworkKey = null
@@ -225,22 +315,25 @@ internal class PhoneCastMetadataPoller(
 
         internal fun fetchIcySample(
             url: String,
-            activeConn: AtomicReference<HttpURLConnection?> = AtomicReference()
+            guard: FetchGuard = FetchGuard(),
+            deadlineMs: Long = TOTAL_DEADLINE_MS
         ): IcySample? {
+            if (guard.isCancelled()) return null
             if (!url.startsWith("https://", ignoreCase = true) &&
                 !url.startsWith("http://", ignoreCase = true)
             ) return null
-            val deadlineNs = System.nanoTime() + TOTAL_DEADLINE_MS * 1_000_000L
+            val deadlineNs = System.nanoTime() + deadlineMs * 1_000_000L
             var target = runCatching { SafeHttp.checkedUrl(url, allowHttp = true) }.getOrNull() ?: return null
             val redirects = setOf(301, 302, 303, 307, 308)
             var followed = 0
             while (true) {
+                if (guard.isCancelled()) return null
                 val remainingMs = ((deadlineNs - System.nanoTime()) / 1_000_000L).toInt()
                 if (remainingMs <= 0) return null
                 val conn = try {
                     (target.openConnection() as HttpURLConnection).apply {
                         connectTimeout = minOf(remainingMs, 4_000)
-                        readTimeout = minOf(remainingMs, 5_000)
+                        readTimeout = remainingMs
                         requestMethod = "GET"
                         instanceFollowRedirects = false
                         useCaches = false
@@ -251,9 +344,10 @@ internal class PhoneCastMetadataPoller(
                 } catch (_: Throwable) {
                     return null
                 }
-                activeConn.set(conn)
+                if (!guard.register(conn)) return null
                 try {
                     val code = conn.responseCode
+                    if (guard.isCancelled()) return null
                     if (code in redirects) {
                         if (followed++ >= 5) return null
                         val location = conn.getHeaderField("Location") ?: return null
@@ -266,14 +360,19 @@ internal class PhoneCastMetadataPoller(
                     val br = conn.getHeaderField("icy-br")?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: 0
                     val codec = codecFromContentType(conn.contentType)
                     val metaint = conn.getHeaderField("icy-metaint")?.trim()?.toIntOrNull()
-                    val title = if (metaint != null && metaint in 1..MAX_METAINT_BYTES) {
-                        conn.inputStream.use { input -> readFirstIcyTitle(input, metaint, deadlineNs) }
+                    val update = if (metaint != null && metaint in 1..MAX_METAINT_BYTES) {
+                        conn.inputStream.use { input -> readFirstIcyBlock(input, metaint, deadlineNs, guard) }
                     } else null
-                    return IcySample(streamTitle = title, bitrateKbps = br, codec = codec)
+                    return IcySample(
+                        streamTitle = update?.title?.takeIf { it.isNotBlank() },
+                        bitrateKbps = br,
+                        codec = codec,
+                        streamArtworkUrl = update?.artworkUrl?.takeIf { it.isNotBlank() }
+                    )
                 } catch (_: Throwable) {
                     return null
                 } finally {
-                    activeConn.compareAndSet(conn, null)
+                    guard.unregister(conn)
                     runCatching { conn.disconnect() }
                 }
             }
@@ -283,16 +382,27 @@ internal class PhoneCastMetadataPoller(
             input: InputStream,
             metaint: Int,
             deadlineNs: Long = Long.MAX_VALUE
-        ): String? {
+        ): String? = readFirstIcyBlock(input, metaint, deadlineNs)?.title?.takeIf { it.isNotBlank() }
+
+        internal fun readFirstIcyBlock(
+            input: InputStream,
+            metaint: Int,
+            deadlineNs: Long = Long.MAX_VALUE,
+            guard: FetchGuard? = null
+        ): IcyArtworkParser.Update? {
             var remaining = metaint
             val buf = ByteArray(4096)
             while (remaining > 0) {
-                if (System.nanoTime() >= deadlineNs) throw IOException("ICY deadline exceeded")
+                if (guard?.isCancelled() == true || System.nanoTime() >= deadlineNs) {
+                    throw IOException("ICY deadline exceeded")
+                }
                 val n = input.read(buf, 0, minOf(buf.size, remaining))
                 if (n <= 0) return null
                 remaining -= n
             }
-            if (System.nanoTime() >= deadlineNs) throw IOException("ICY deadline exceeded")
+            if (guard?.isCancelled() == true || System.nanoTime() >= deadlineNs) {
+                throw IOException("ICY deadline exceeded")
+            }
             val lengthByte = input.read()
             if (lengthByte <= 0) return null
             val metaLen = lengthByte * 16
@@ -300,20 +410,19 @@ internal class PhoneCastMetadataPoller(
             val metaBuf = ByteArray(metaLen)
             var offset = 0
             while (offset < metaLen) {
-                if (System.nanoTime() >= deadlineNs) throw IOException("ICY deadline exceeded")
+                if (guard?.isCancelled() == true || System.nanoTime() >= deadlineNs) {
+                    throw IOException("ICY deadline exceeded")
+                }
                 val n = input.read(metaBuf, offset, metaLen - offset)
                 if (n <= 0) break
                 offset += n
             }
             val raw = String(metaBuf, 0, offset, Charsets.UTF_8).trimEnd('\u0000')
-            return parseStreamTitle(raw)
+            return IcyArtworkParser.parse(raw)
         }
 
-        internal fun parseStreamTitle(raw: String): String? {
-            val match = Regex("StreamTitle='(.*?)';", RegexOption.IGNORE_CASE).find(raw)
-                ?: Regex("StreamTitle='([^']*)'", RegexOption.IGNORE_CASE).find(raw)
-            return match?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotBlank() }
-        }
+        internal fun parseStreamTitle(raw: String): String? =
+            IcyArtworkParser.parse(raw).title?.takeIf { it.isNotBlank() }
 
         internal fun codecFromContentType(contentType: String?): String? {
             val ct = contentType?.substringBefore(';')?.trim()?.lowercase(Locale.ROOT) ?: return null

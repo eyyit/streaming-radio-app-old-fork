@@ -252,9 +252,24 @@ abstract class PhonePlaybackActivity : AppCompatActivity() {
             ?: PhoneCastRouting.get(applicationContext).displaySnapshot()?.stationId?.let(repo::byId)
             ?: repo.resumeCandidate()
     private fun activePlaybackStation(): Station? = controller?.currentMediaItem?.mediaId?.let(repo::byMediaId)
-    protected fun trackText(): PhoneText = MetadataFactory.forPhone(
-        PlaybackStatusBus.nowPlaying.value.takeUnless { PlaybackStatusBus.joining() },
-        PlaybackStatusBus.trackInfo.value, PlaybackStatusBus.onAir.value, prefs.presentation, prefs.enrichWithYear)
+    protected fun activeCastMetadata(stationId: String? = shownStation()?.id): PhoneCastMetadataPoller.CastPolledMetadata? =
+        PhoneCastRouting.get(applicationContext).activeCastMetadata(stationId)
+    protected fun trackText(stationId: String? = shownStation()?.id): PhoneText {
+        val castMeta = activeCastMetadata(stationId)
+        val busMatchesStation = stationId != null && stationId == PlaybackStatusBus.stationId.value
+        val polledTrack = castMeta?.nowPlaying
+        val busTrack = if (busMatchesStation) PlaybackStatusBus.nowPlaying.value.takeUnless { PlaybackStatusBus.joining() } else null
+        val busMatchesPolledTrack = busMatchesStation &&
+            (polledTrack == null || (busTrack != null && busTrack.raw == polledTrack.raw))
+        val now = polledTrack ?: busTrack
+        val info = if (polledTrack != null) {
+            castMeta.trackInfo ?: if (busMatchesPolledTrack) PlaybackStatusBus.trackInfo.value else null
+        } else if (busMatchesStation) {
+            PlaybackStatusBus.trackInfo.value
+        } else null
+        val onAir = if (busMatchesStation) PlaybackStatusBus.onAir.value else null
+        return MetadataFactory.forPhone(now, info, onAir, prefs.presentation, prefs.enrichWithYear)
+    }
     protected fun collectionLabel(parent: String = prefs.activeBrowseParent): String = when (parent) {
         RadioService.NODE_FAVOURITES -> "Favorites"
         RadioService.NODE_ALL, "" -> "All stations"
@@ -562,14 +577,25 @@ abstract class PhonePlaybackActivity : AppCompatActivity() {
         }
         (target as? PhoneCarouselArtwork)?.stationChanged(station?.id, fallbackName,
             prefs.artworkTransitionsEnabled && hasWindowFocus())
-        val now = PlaybackStatusBus.nowPlaying.value.takeUnless { PlaybackStatusBus.joining() }
+        val castMeta = activeCastMetadata(station?.id)
+        val busMatchesStation = station?.id != null && station.id == PlaybackStatusBus.stationId.value
+        val polledTrack = castMeta?.nowPlaying
+        val busTrack = if (busMatchesStation) PlaybackStatusBus.nowPlaying.value.takeUnless { PlaybackStatusBus.joining() } else null
+        val busMatchesPolledTrack = busMatchesStation &&
+            (polledTrack == null || (busTrack != null && busTrack.raw == polledTrack.raw))
+        val now = polledTrack ?: busTrack
+        val coverUrl = if (polledTrack != null) {
+            castMeta.coverArtUrl ?: if (busMatchesPolledTrack) PlaybackStatusBus.coverArtUrl.value else null
+        } else if (busMatchesStation) {
+            PlaybackStatusBus.coverArtUrl.value
+        } else null
+        val onAir = if (busMatchesStation) PlaybackStatusBus.onAir.value else null
         val carousel = target as? PhoneCarouselArtwork
         val showCover = useTrackArtwork && prefs.onlineArtworkEnabled && !artworkHidden
-        val cover = if (!showCover) null else if (PlaybackStatusBus.artPending()) {
+        val cover = if (!showCover) null else if (polledTrack == null && busMatchesStation && PlaybackStatusBus.artPending()) {
             station?.id?.let(::cachedCoverUri)
         } else {
-            metadata.phoneArtwork(now?.isRealSong == true,
-                PlaybackStatusBus.coverArtUrl.value, PlaybackStatusBus.onAir.value)
+            metadata.phoneArtwork(now?.isRealSong == true, coverUrl, onAir)
                 ?.also { uri -> if (now?.isRealSong == true && station != null) recentCovers.put(station.id, uri) }
         }
         ArtworkLoader.into(lifecycleScope,
