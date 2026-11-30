@@ -700,13 +700,18 @@ abstract class PhonePlaybackActivity : AppCompatActivity() {
         }, ContextCompat.getMainExecutor(this))
     }
     private fun togglePlayback() {
-        if (castController.isCasting() || castController.canRetryCast()) {
+        if (castController.isCasting()) {
             castController.toggleRemotePlayback()
             return
         }
-        val c = controller ?: return
+        val c = controller
+        if (c == null) {
+            if (castController.canRetryCast()) castController.toggleRemotePlayback()
+            return
+        }
         when {
             c.playWhenReady -> c.pause()
+            castController.canRetryCast() -> castController.toggleRemotePlayback()
             c.currentMediaItem != null -> c.play()
             else -> shownStation()?.let { playStation(it, prefs.activeBrowseParent.ifBlank { RadioService.NODE_ALL }) }
         }

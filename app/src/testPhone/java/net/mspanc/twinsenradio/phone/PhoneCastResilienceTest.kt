@@ -289,6 +289,49 @@ class PhoneCastResilienceTest {
     }
 
     @Test
+    fun activeLocalFallbackAfterFailedCastPausesLocallyThenSubsequentPlayRetriesCast() {
+        val rig = Rig(station = station("one", STREAM), localPlaying = true)
+        val client = rig.remoteClient()
+        val session = rig.session(client)
+        val failedLoad = rig.loadResult(client)
+        `when`(rig.manager.currentCastSession).thenReturn(session)
+        rig.start()
+        rig.listener().onSessionStarted(session, "picked")
+        rig.confirmEmptyReceiver(client)
+        rig.completeLoad(failedLoad, success = false)
+
+        // Local phone fallback stays playing; UI shows Pause and canRetryCast() is true.
+        assertFalse(rig.controller.isCasting())
+        assertTrue(rig.phonePlaying)
+        assertTrue(rig.controller.canRetryCast())
+
+        // Simulate PhonePlaybackActivity.togglePlayback(): when local is playing, Pause pauses local (no Cast retry).
+        fun uiTogglePlayback() {
+            if (rig.controller.isCasting()) {
+                rig.controller.toggleRemotePlayback()
+            } else if (rig.player.playWhenReady) {
+                rig.player.pause()
+            } else if (rig.controller.canRetryCast()) {
+                rig.controller.toggleRemotePlayback()
+            } else {
+                rig.player.play()
+            }
+        }
+
+        uiTogglePlayback()
+        assertFalse("First tap must pause active local fallback", rig.phonePlaying)
+        verify(client, Mockito.times(1)).load(Mockito.any(MediaLoadRequestData::class.java))
+
+        // Second tap (Play while paused) retries Cast and starts remote playback.
+        val retryLoad = rig.loadResult(client)
+        uiTogglePlayback()
+        rig.completeLoad(retryLoad, success = true)
+        assertTrue(rig.controller.isCasting())
+        assertTrue(rig.remoteIsPlaying(client))
+        verify(client).play()
+    }
+
+    @Test
     fun pendingReplacementLoadPauseThenPlayHonorsFinalPlayIntent() {
         val rig = Rig(station = station("new", "https://radio.test/new.mp3"), localPlaying = false)
         val client = rig.remoteClient(initiallyPlaying = true)
