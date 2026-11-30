@@ -110,7 +110,8 @@ internal class PhoneCastMetadataPoller(
         val nowPlaying: NowPlaying? = null,
         val coverArtUrl: String? = null,
         val trackInfo: CoverArtLookup.TrackInfo? = null,
-        val qualityLabel: String? = null
+        val qualityLabel: String? = null,
+        val artworkExplicitlyCleared: Boolean = false
     )
 
     private var job: Job? = null
@@ -211,52 +212,86 @@ internal class PhoneCastMetadataPoller(
             changed = true
         }
         val rawTitle = sample.streamTitle?.takeIf { it.isNotBlank() }
-        if (rawTitle != null) {
-            val now = NowPlaying.parse(rawTitle, station.name)
-            if (now != null && !now.isControlMarker) {
-                val titleKey = if (now.isRealSong) {
-                    "${now.artist.orEmpty()}|${now.songTitle.orEmpty()}"
-                } else {
-                    rawTitle
-                }
-                val embeddedArt = sample.streamArtworkUrl?.takeIf {
-                    runCatching {
-                        SafeHttp.checkedUrl(it, allowHttp = false, allowedHosts = StreamArtworkPolicy.allowedHosts)
-                    }.isSuccess
-                }
-                if (titleKey != lastTitleKey) {
-                    lastTitleKey = titleKey
-                    resolvedArtworkKey = null
-                    artworkRetryAfterMs = 0L
-                    latestSnapshot = (latestSnapshot ?: CastPolledMetadata(station.id, streamUri)).copy(
-                        nowPlaying = now,
-                        coverArtUrl = null,
-                        trackInfo = null
+        val parsedNow = rawTitle?.let { NowPlaying.parse(it, station.name) }?.takeUnless { it.isControlMarker }
+        if (parsedNow != null) {
+            val titleKey = if (parsedNow.isRealSong) {
+                "${parsedNow.artist.orEmpty()}|${parsedNow.songTitle.orEmpty()}"
+            } else {
+                rawTitle
+            }
+            if (titleKey != lastTitleKey) {
+                lastTitleKey = titleKey
+                resolvedArtworkKey = null
+                artworkRetryAfterMs = 0L
+                latestSnapshot = (latestSnapshot ?: CastPolledMetadata(station.id, streamUri)).copy(
+                    nowPlaying = parsedNow,
+                    coverArtUrl = null,
+                    trackInfo = null,
+                    artworkExplicitlyCleared = false
+                )
+                changed = true
+            }
+        }
+        // Apply embedded artwork updates and explicit clears even on artwork-only ICY frames.
+        if (sample.hasStreamArtwork) {
+            val embeddedArt = sample.streamArtworkUrl?.takeIf {
+                runCatching {
+                    SafeHttp.checkedUrl(it, allowHttp = false, allowedHosts = StreamArtworkPolicy.allowedHosts)
+                }.isSuccess
+            }
+            val snap = latestSnapshot ?: CastPolledMetadata(station.id, streamUri)
+            if (embeddedArt != null && isOnlineArtworkEnabled()) {
+                if (snap.coverArtUrl != embeddedArt || snap.trackInfo != null || snap.artworkExplicitlyCleared) {
+                    latestSnapshot = snap.copy(
+                        coverArtUrl = embeddedArt,
+                        trackInfo = null,
+                        artworkExplicitlyCleared = false
                     )
                     changed = true
                 }
-                // Apply same-song embedded artwork updates and explicit clears independently of title changes.
-                if (sample.hasStreamArtwork) {
-                    val snap = latestSnapshot ?: CastPolledMetadata(station.id, streamUri)
-                    if (embeddedArt != null && isOnlineArtworkEnabled()) {
-                        if (snap.coverArtUrl != embeddedArt || snap.trackInfo != null) {
-                            latestSnapshot = snap.copy(coverArtUrl = embeddedArt, trackInfo = null)
-                            changed = true
-                        }
-                        resolvedArtworkKey = titleKey
-                        artworkRetryAfterMs = 0L
-                    } else if (sample.streamArtworkUrl.isNullOrEmpty()) {
-                        // Broadcaster explicitly cleared StreamArtwork=''; drop stale artwork.
-                        if (snap.coverArtUrl != null || snap.trackInfo != null) {
-                            latestSnapshot = snap.copy(coverArtUrl = null, trackInfo = null)
-                            changed = true
-                        }
-                        resolvedArtworkKey = titleKey
-                        artworkRetryAfterMs = 0L
-                    }
+                if (lastTitleKey != null) resolvedArtworkKey = lastTitleKey
+                artworkRetryAfterMs = 0L
+            } else if (sample.streamArtworkUrl.isNullOrEmpty()) {
+                // Broadcaster explicitly cleared StreamArtwork=''; drop stale artwork and block local-bus fallback.
+                if (snap.coverArtUrl != null || snap.trackInfo != null || !snap.artworkExplicitlyCleared) {
+                    latestSnapshot = snap.copy(
+                        coverArtUrl = null,
+                        trackInfo = null,
+                        artworkExplicitlyCleared = true
+                    )
+                    changed = true
                 }
-                val artist = now.artist?.takeIf { it.isNotBlank() }
-                val song = now.songTitle?.takeIf { it.isNotBlank() }
+                if (lastTitleKey != null) resolvedArtworkKey = lastTitleKey
+                artworkRetryAfterMs = 0L
+            }
+        }
+        val activeNow = latestSnapshot?.nowPlaying
+        val activeTitleKey = lastTitleKey
+        if (activeNow != null && activeTitleKey != null) {
+            val artist = activeNow.artist?.takeIf { it.isNotBlank() }
+            val song = activeNow.songTitle?.takeIf { it.isNotBlank() }
+            if (!isOnlineArtworkEnabled()) {
+                val snap = latestSnapshot
+                if (snap != null && (snap.coverArtUrl != null || snap.trackInfo != null)) {
+                    latestSnapshot = snap.copy(coverArtUrl = null, trackInfo = null)
+                    changed = true
+                }
+                resolvedArtworkKey = null
+            } else if (activeNow.isRealSong && artist != null && song != null &&
+                latestSnapshot?.artworkExplicitlyCleared != true &&
+                resolvedArtworkKey != activeTitleKey && clockMs() >= artworkRetryAfterMs
+            ) {
+                if (changed) {
+                    onMetadataUpdated()
+                    changed = false
+                }
+                val lookup = withContext(ioDispatcher) {
+                    runCatching { lookupCoverArt(artist, song) }
+                        .getOrElse { CoverArtLookup.CatalogLookupResult.TemporaryFailure() }
+                }
+                if (generation != gen || activeKey != key || lastTitleKey != activeTitleKey || guard.isCancelled()) {
+                    return
+                }
                 if (!isOnlineArtworkEnabled()) {
                     val snap = latestSnapshot
                     if (snap != null && (snap.coverArtUrl != null || snap.trackInfo != null)) {
@@ -264,47 +299,29 @@ internal class PhoneCastMetadataPoller(
                         changed = true
                     }
                     resolvedArtworkKey = null
-                } else if (now.isRealSong && artist != null && song != null &&
-                    resolvedArtworkKey != titleKey && clockMs() >= artworkRetryAfterMs
-                ) {
-                    if (changed) {
-                        onMetadataUpdated()
-                        changed = false
-                    }
-                    val lookup = withContext(ioDispatcher) {
-                        runCatching { lookupCoverArt(artist, song) }
-                            .getOrElse { CoverArtLookup.CatalogLookupResult.TemporaryFailure() }
-                    }
-                    if (generation != gen || activeKey != key || lastTitleKey != titleKey || guard.isCancelled()) {
-                        return
-                    }
-                    if (!isOnlineArtworkEnabled()) {
-                        val snap = latestSnapshot
-                        if (snap != null && (snap.coverArtUrl != null || snap.trackInfo != null)) {
-                            latestSnapshot = snap.copy(coverArtUrl = null, trackInfo = null)
+                } else if (latestSnapshot?.artworkExplicitlyCleared == true) {
+                    resolvedArtworkKey = activeTitleKey
+                    artworkRetryAfterMs = 0L
+                } else {
+                    when (lookup) {
+                        is CoverArtLookup.CatalogLookupResult.Found -> {
+                            resolvedArtworkKey = activeTitleKey
+                            artworkRetryAfterMs = 0L
+                            latestSnapshot = (latestSnapshot ?: CastPolledMetadata(station.id, streamUri)).copy(
+                                coverArtUrl = lookup.info.artworkUrl,
+                                trackInfo = lookup.info,
+                                artworkExplicitlyCleared = false
+                            )
                             changed = true
                         }
-                        resolvedArtworkKey = null
-                    } else {
-                        when (lookup) {
-                            is CoverArtLookup.CatalogLookupResult.Found -> {
-                                resolvedArtworkKey = titleKey
-                                artworkRetryAfterMs = 0L
-                                latestSnapshot = (latestSnapshot ?: CastPolledMetadata(station.id, streamUri)).copy(
-                                    coverArtUrl = lookup.info.artworkUrl,
-                                    trackInfo = lookup.info
-                                )
-                                changed = true
-                            }
-                            is CoverArtLookup.CatalogLookupResult.NotFound -> {
-                                resolvedArtworkKey = titleKey
-                                artworkRetryAfterMs = 0L
-                            }
-                            is CoverArtLookup.CatalogLookupResult.TemporaryFailure -> {
-                                val retryDelayMs = ((lookup.retryAfterSeconds ?: 0L) * 1000L)
-                                    .coerceIn(pollIntervalMs, MAX_ARTWORK_BACKOFF_MS)
-                                artworkRetryAfterMs = clockMs() + retryDelayMs
-                            }
+                        is CoverArtLookup.CatalogLookupResult.NotFound -> {
+                            resolvedArtworkKey = activeTitleKey
+                            artworkRetryAfterMs = 0L
+                        }
+                        is CoverArtLookup.CatalogLookupResult.TemporaryFailure -> {
+                            val retryDelayMs = ((lookup.retryAfterSeconds ?: 0L) * 1000L)
+                                .coerceIn(pollIntervalMs, MAX_ARTWORK_BACKOFF_MS)
+                            artworkRetryAfterMs = clockMs() + retryDelayMs
                         }
                     }
                 }

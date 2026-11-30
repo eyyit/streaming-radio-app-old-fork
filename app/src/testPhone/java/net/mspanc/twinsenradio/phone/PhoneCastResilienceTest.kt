@@ -712,37 +712,72 @@ class PhoneCastResilienceTest {
     }
 
     @Test
-    fun metadataPollerHandlesSameSongEmbeddedArtworkUpdateAndClear() {
+    fun metadataPollerHandlesConsecutiveArtworkOnlyUpdatesAndExplicitClears() {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         val dispatcher = kotlinx.coroutines.Dispatchers.Unconfined
         val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + dispatcher)
-        var sampleToReturn = PhoneCastMetadataPoller.IcySample(
-            streamTitle = "Miles Davis - So What",
-            bitrateKbps = 128,
-            codec = "MP3",
-            streamArtworkUrl = "https://www.nova.fr/art1.jpg",
-            hasStreamArtwork = true
+        val samples = java.util.ArrayDeque(
+            listOf(
+                PhoneCastMetadataPoller.IcySample(
+                    streamTitle = "Miles Davis - So What",
+                    bitrateKbps = 128,
+                    codec = "MP3",
+                    streamArtworkUrl = "https://www.nova.fr/art1.jpg",
+                    hasStreamArtwork = true
+                ),
+                // Consecutive artwork-only update with null StreamTitle
+                PhoneCastMetadataPoller.IcySample(
+                    streamTitle = null,
+                    bitrateKbps = 128,
+                    codec = "MP3",
+                    streamArtworkUrl = "https://www.nova.fr/art2.jpg",
+                    hasStreamArtwork = true
+                ),
+                // Consecutive artwork-only explicit clear with null StreamTitle
+                PhoneCastMetadataPoller.IcySample(
+                    streamTitle = null,
+                    bitrateKbps = 128,
+                    codec = "MP3",
+                    streamArtworkUrl = "",
+                    hasStreamArtwork = true
+                )
+            )
         )
-        val poller = PhoneCastMetadataPoller(
+        val observedArt = mutableListOf<Pair<String?, Boolean>>()
+        val st = station("a", "https://radio.test/a.mp3")
+        lateinit var poller: PhoneCastMetadataPoller
+        poller = PhoneCastMetadataPoller(
             context = context,
             scope = scope,
-            onMetadataUpdated = {},
+            onMetadataUpdated = {
+                val snap = poller.snapshotFor("a", st.stream)
+                observedArt.add(snap?.coverArtUrl to (snap?.artworkExplicitlyCleared == true))
+            },
             ioDispatcher = dispatcher,
-            pollIntervalMs = 60_000L,
+            pollIntervalMs = 5L,
             isOnlineArtworkEnabled = { true },
-            fetchSample = { _, _ -> sampleToReturn },
+            fetchSample = { _, _ -> if (samples.isNotEmpty()) samples.removeFirst() else null },
             lookupCoverArt = { _, _ -> net.mspanc.twinsenradio.playback.CoverArtLookup.CatalogLookupResult.NotFound }
         )
-        val st = station("a", "https://radio.test/a.mp3")
         poller.sync(true, st, st.stream)
-        assertEquals("https://www.nova.fr/art1.jpg", poller.snapshotFor("a", st.stream)?.coverArtUrl)
+        val deadline = System.currentTimeMillis() + 2_000L
+        while (observedArt.size < 3 && System.currentTimeMillis() < deadline) {
+            Thread.sleep(10)
+        }
+        val finalSnap = poller.snapshotFor("a", st.stream)
         poller.stop()
 
-        // Explicit empty StreamArtwork='' clears artwork without invoking catalog lookup.
-        sampleToReturn = sampleToReturn.copy(streamArtworkUrl = "", hasStreamArtwork = true)
-        poller.sync(true, st, st.stream)
-        assertEquals(null, poller.snapshotFor("a", st.stream)?.coverArtUrl)
-        poller.stop()
+        assertEquals(
+            listOf(
+                "https://www.nova.fr/art1.jpg" to false,
+                "https://www.nova.fr/art2.jpg" to false,
+                null to true
+            ),
+            observedArt.take(3)
+        )
+        assertEquals("So What", finalSnap?.nowPlaying?.songTitle)
+        assertEquals(null, finalSnap?.coverArtUrl)
+        assertTrue(finalSnap?.artworkExplicitlyCleared == true)
     }
 
     @Test

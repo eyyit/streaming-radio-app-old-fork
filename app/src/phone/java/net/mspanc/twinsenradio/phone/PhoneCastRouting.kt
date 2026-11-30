@@ -184,10 +184,11 @@ class PhoneCastRouting private constructor(private val context: Context) {
             prefs.enrichWithYear
         )
         val onlineArt = prefs.onlineArtworkEnabled
+        val explicitlyCleared = polled?.artworkExplicitlyCleared == true
         val artworkUrl = listOfNotNull(
-            if (onlineArt) polled?.coverArtUrl else null,
-            if (onlineArt) trackInfo?.artworkUrl else null,
-            if (onlineArt && busMatchesPolledTrack) PlaybackStatusBus.coverArtUrl.value else null,
+            if (onlineArt && !explicitlyCleared) polled?.coverArtUrl else null,
+            if (onlineArt && !explicitlyCleared) trackInfo?.artworkUrl else null,
+            if (onlineArt && !explicitlyCleared && busMatchesPolledTrack) PlaybackStatusBus.coverArtUrl.value else null,
             station.logoUrl,
             station.standbyArtUrl
         ).firstOrNull { it.trim().startsWith("https://", ignoreCase = true) }

@@ -584,7 +584,10 @@ abstract class PhonePlaybackActivity : AppCompatActivity() {
         val busMatchesPolledTrack = busMatchesStation &&
             (polledTrack == null || (busTrack != null && busTrack.raw == polledTrack.raw))
         val now = polledTrack ?: busTrack
-        val coverUrl = if (polledTrack != null) {
+        val explicitlyCleared = castMeta?.artworkExplicitlyCleared == true
+        val coverUrl = if (explicitlyCleared) {
+            null
+        } else if (polledTrack != null) {
             castMeta.coverArtUrl ?: if (busMatchesPolledTrack) PlaybackStatusBus.coverArtUrl.value else null
         } else if (busMatchesStation) {
             PlaybackStatusBus.coverArtUrl.value
