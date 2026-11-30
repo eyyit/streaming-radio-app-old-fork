@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Streaming Radio Cast Receiver</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #101418;
+      color: #f4f6f8;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    cast-media-player {
+      --background-color: #101418;
+      --splash-color: #101418;
+      --progress-color: #4f9cf9;
+    }
+  </style>
+</head>
+<body>
+  <cast-media-player></cast-media-player>
+  <script src="https://www.gstatic.com/cast/sdk/libs/caf_receiver/v3/cast_receiver_framework.js"></script>
+  <script>
+    (function () {
+      const context = cast.framework.CastReceiverContext.getInstance();
+      const playerManager = context.getPlayerManager();
+      const options = new cast.framework.CastReceiverOptions();
+      options.disableIdleTimeout = false;
+      options.supportedCommands =
+        cast.framework.messages.Command.PAUSE |
+        cast.framework.messages.Command.STREAM_VOLUME |
+        cast.framework.messages.Command.STREAM_MUTE;
+
+      // Preserve live radio stream metadata and customData across Cast-for-Audio
+      // Stream Expansion / dynamic speaker group handoffs.
+      playerManager.setMessageInterceptor(
+        cast.framework.messages.MessageType.LOAD,
+        function (loadRequestData) {
+          if (loadRequestData && loadRequestData.media) {
+            loadRequestData.media.streamType = cast.framework.messages.StreamType.LIVE;
+          }
+          return loadRequestData;
+        }
+      );
+
+      context.start(options);
+    })();
+  </script>
+</body>
+</html>
