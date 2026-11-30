@@ -66,6 +66,38 @@ class PhoneStationAdapterUpdateTest {
             assertEquals(Color.MAGENTA, (holder.logo.drawable as BitmapDrawable).bitmap.getPixel(16, 16))
         }
 
+    @Test fun finishingStationArtworkLoadRefreshesVisibleRowFromInitialsToLogo() =
+        withLogoRow("fresh", Color.GREEN) { adapter, holder, restore ->
+            adapter.onBindViewHolder(holder, 0)
+            assertTrue(holder.logo.drawable is PhoneStationArtwork)
+
+            val artworkLoading = StationArtworkStore::class.java.getDeclaredField("_loading")
+                .apply { isAccessible = true }.get(StationArtworkStore) as MutableStateFlow<Set<String>>
+            val previous = artworkLoading.value
+            val payloads = mutableListOf<Any?>()
+            adapter.registerAdapterDataObserver(object : RecyclerView.AdapterDataObserver() {
+                override fun onItemRangeChanged(start: Int, count: Int, value: Any?) {
+                    if (start == 0) payloads += value
+                }
+            })
+            try {
+                val st = station("fresh", "https://logos.example/fresh.png")
+                artworkLoading.value = setOf("fresh")
+                adapter.update(listOf(st))
+                payloads.clear()
+
+                restore()
+                artworkLoading.value = emptySet()
+                adapter.update(listOf(st))
+
+                assertTrue("Finishing artwork load must notify row", payloads.isNotEmpty())
+                adapter.onBindViewHolder(holder, 0, mutableListOf(requireNotNull(payloads.last())))
+                assertEquals(Color.GREEN, (holder.logo.drawable as BitmapDrawable).bitmap.getPixel(16, 16))
+            } finally {
+                artworkLoading.value = previous
+            }
+        }
+
     private fun withLogoRow(
         id: String,
         color: Int,

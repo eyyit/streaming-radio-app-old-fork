@@ -57,6 +57,23 @@ internal class PhoneStationAdapter(
     private var lastOnlineArtworkEnabled = prefs.onlineArtworkEnabled
     private var lastRepositoryRevision = repo.revisions.value
     private var lastAccent = AppearanceTheme.current(owner as android.content.Context).accent
+    private val trackedArtworkUris = mutableMapOf<String, MutableSet<String>>()
+
+    init {
+        artworkCache.onLoaded = ::onArtworkLoaded
+    }
+
+    private fun onArtworkLoaded(uri: android.net.Uri) {
+        val ids = trackedArtworkUris.remove(uri.toString()) ?: return
+        ids.forEach { id ->
+            val position = positionOf(id)
+            if (position >= 0) notifyItemChanged(position, StationArtworkPayload)
+        }
+    }
+
+    private fun trackArtworkUri(stationId: String, uri: android.net.Uri) {
+        trackedArtworkUris.getOrPut(uri.toString()) { mutableSetOf() }.add(stationId)
+    }
     fun update(values: List<Station>) {
         val oldStations = stations
         val favourites = prefs.favourites
@@ -86,8 +103,22 @@ internal class PhoneStationAdapter(
             lastStationId?.let(changedIds::add)
             stationId?.let(changedIds::add)
         }
-        changedIds += lastArtworkLoading - artworkLoading
+        val finishedArtwork = lastArtworkLoading - artworkLoading
+        changedIds += finishedArtwork
+        artworkChangedIds += finishedArtwork
         changedIds += artworkLoading - lastArtworkLoading
+        if (finishedArtwork.isNotEmpty()) {
+            val finishedStations = values.filter { it.id in finishedArtwork }
+            owner.lifecycleScope.launch {
+                val pairs = withContext(ArtworkWorkScheduler.dispatcher) {
+                    finishedStations.mapNotNull { st -> metadata.logoDisplayUri(st)?.let { st.id to it } }
+                }
+                pairs.forEach { (id, uri) ->
+                    trackArtworkUri(id, uri)
+                    artworkCache.ensureLoaded(uri)
+                }
+            }
+        }
         if (lastOnlineArtworkEnabled != onlineArtworkEnabled) {
             changedIds += values.map { it.id }
             artworkChangedIds += values.map { it.id }
@@ -129,8 +160,11 @@ internal class PhoneStationAdapter(
         artworkWindow = window
         artworkResolution?.cancel()
         artworkResolution = owner.lifecycleScope.launch {
-            val uris = withContext(ArtworkWorkScheduler.dispatcher) { window.mapNotNull(metadata::logoDisplayUri) }
-            artworkCache.prefetch(uris)
+            val pairs = withContext(ArtworkWorkScheduler.dispatcher) {
+                window.mapNotNull { st -> metadata.logoDisplayUri(st)?.let { st.id to it } }
+            }
+            pairs.forEach { (id, uri) -> trackArtworkUri(id, uri) }
+            artworkCache.prefetch(pairs.map { it.second })
         }
     }
     suspend fun prepareInitialArtwork(first: Int, last: Int, center: Int) {

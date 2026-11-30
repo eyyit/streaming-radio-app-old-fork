@@ -33,6 +33,7 @@ internal class PhoneStationArtworkCache(
     }
     private val inFlight = mutableMapOf<String, Uri>()
     private var requested = emptyList<Uri>()
+    var onLoaded: ((Uri) -> Unit)? = null
 
     /** Disk reads happen in [restore], away from binding and the UI thread. */
     fun drawable(uri: Uri?, name: String): Drawable {
@@ -62,6 +63,15 @@ internal class PhoneStationArtworkCache(
         launchPending()
     }
 
+    /** Prioritize loading a single newly available artwork URI into memory. */
+    fun ensureLoaded(uri: Uri?) {
+        if (uri == null || !allowed(uri)) return
+        val key = uri.toString()
+        if (memory.get(key) != null || key in inFlight) return
+        requested = (listOf(uri) + requested.filterNot { it == uri })
+        launchPending()
+    }
+
     suspend fun waitForInitialRemoteArt(window: List<Uri>) {
         val remote = window.filter { isRemote(it) && memory.get(it.toString()) == null }.take(10)
         prefetch(remote)
@@ -88,7 +98,10 @@ internal class PhoneStationArtworkCache(
                     val bitmap = withContext(ArtworkWorkScheduler.dispatcher) {
                         readDisk(key) ?: loadAndCache(uri, key)
                     }
-                    if (bitmap != null) memory.put(key, bitmap)
+                    if (bitmap != null) {
+                        memory.put(key, bitmap)
+                        onLoaded?.invoke(uri)
+                    }
                 } finally {
                     inFlight.remove(key)
                     if (isActive) {
