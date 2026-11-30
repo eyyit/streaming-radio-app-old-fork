@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "project": "Twinsen Radio independent source candidate",
-  "gitHead": "af2e101cbb2a8677bb2adc7daf748ca13cab3c25",
+  "gitHead": "fae78bfc04eeff5954e6bca8665018ed4d757010",
   "workingTree": "clean",
   "hashAlgorithm": "SHA-256",
   "selfHashExcluded": true,
@@ -897,8 +897,8 @@
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastController.kt",
-      "size": 32663,
-      "sha256": "266bfdbd01fc9ac6cd38738705ce307ca41c57c6dc1eb04ee37d516040ec4931"
+      "size": 55420,
+      "sha256": "d75e68cbe3307056c9faf4b5e273fa7272e99460f057a5cc1b7456dac5276386"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastHandoffLease.kt",
@@ -912,13 +912,13 @@
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastNativeSession.kt",
-      "size": 12750,
-      "sha256": "ac95a4e1993f5b12e8c7bafda1b6c6797333f61d4fd50a67e00e9792917b0f37"
+      "size": 13870,
+      "sha256": "cf7da78d07332c3b004fa36aec777dd23c732f3e8bd32b8070aa50d383c4dfe3"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastOptionsProvider.kt",
-      "size": 1478,
-      "sha256": "b1a47371571c816a537e019887195c4771a5dd6925668acfc43841dfeb8edec1"
+      "size": 1494,
+      "sha256": "8d7bc9b8af5df8a9dcfd56bbf89e2474fa67a35899a85d925feed69d53140396"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastPolicy.kt",
@@ -927,13 +927,13 @@
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastReceiverDialog.kt",
-      "size": 6777,
-      "sha256": "0dfaff82e1d8a7f00fe1e921dc5615a42abf1010002c16c8f1addb599dc2f61a"
+      "size": 8136,
+      "sha256": "c30f2f28d1938cf412427cc4b033b65f33479e78c6bdfbf46223fcb78dc4b819"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastRouting.kt",
-      "size": 4541,
-      "sha256": "54cb8a0b36d515882501947579fda80ba3ad2bb6e573bf2f4b483ba9fee6f45e"
+      "size": 5931,
+      "sha256": "e234f1688b9eef206563d2edd1e84352b32ead54604a4889ce2eef35afcf7a1a"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastUi.kt",
@@ -962,8 +962,8 @@
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhonePlaybackActivity.kt",
-      "size": 40369,
-      "sha256": "8faa532121f561756154950fd92fa88ec7b029aa15897f45ba07671033a3f956"
+      "size": 40614,
+      "sha256": "0299f4a0718275d7a17bc77b20f3e29c8cf9ba90e38da8ee046ba8012560a123"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhonePlayerActivity.kt",
@@ -1497,8 +1497,8 @@
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneCastControllerTestShared.kt",
-      "size": 12951,
-      "sha256": "dcfe47ef589831a4496cacf4dc45f707773e208e38c794965f386a62b4bd77b4"
+      "size": 14391,
+      "sha256": "34fc7a74d279b2ead28a416c770c6f8e9c05f6a43898107746878af7eba05623"
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneCastHandoffLeaseTest.kt",
@@ -1517,8 +1517,8 @@
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneCastNativeRoutingTest.kt",
-      "size": 5845,
-      "sha256": "e47ee1ff223dd5fb7a2582c5000fe08e7a14b41fbe85847fe82ee047026554b0"
+      "size": 7759,
+      "sha256": "c5d893c42b3d3d923f6a47d7b15f63b42456e97f63fb7d4a2c24f0371d7fef2a"
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneCastNotificationTest.kt",
@@ -1527,13 +1527,18 @@
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneCastOptionsProviderTest.kt",
-      "size": 1766,
-      "sha256": "c260114f410ee29347ec6dc82261d3640a4430bb4c5455983a3acc354266b071"
+      "size": 1905,
+      "sha256": "742700f66d491742df5685a46b50a9b26b59d19a9a5aa360e55dae696316808a"
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneCastPolicyTest.kt",
       "size": 6324,
       "sha256": "2e7bca24c9870aa74c7d42643c1c5b1f0278303d493a43d6c91daff8f57870be"
+    },
+    {
+      "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneCastResilienceTest.kt",
+      "size": 20365,
+      "sha256": "bae9b9dd23c4eb2fccba62a3f30231be5874fab020723e7b30db97aec0061979"
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneExpandedPlayerTest.kt",
@@ -1653,7 +1658,7 @@
     {
       "path": "gradle.properties",
       "size": 295,
-      "sha256": "e72116caeddd9ba2fc644b0e247dc2d5fa2d532255deb6edba2041f0d5eb810d"
+      "sha256": "c0c62d6f79e0fe6297c7c58ebab19d5f091f2d53a25cf336d5c3b481a4d21cd2"
     },
     {
       "path": "gradle/wrapper/gradle-wrapper.jar",
