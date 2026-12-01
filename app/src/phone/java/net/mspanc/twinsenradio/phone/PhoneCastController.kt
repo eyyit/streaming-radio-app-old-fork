@@ -203,10 +203,13 @@ class PhoneCastController(
 
     private val sessionListener = object : SessionManagerListener<CastSession> {
         override fun onSessionStarting(session: CastSession) {
-            PhoneDiagnosticLog.record("Cast", "onSessionStarting device=${session.castDevice?.friendlyName}")
+            PhoneDiagnosticLog.record("Cast", "onSessionStarting device=${PhoneDiagnosticLog.redactIdentity(session.castDevice?.friendlyName)}")
         }
         override fun onSessionStarted(session: CastSession, sessionId: String) {
-            PhoneDiagnosticLog.record("Cast", "onSessionStarted device=${session.castDevice?.friendlyName} id=$sessionId")
+            PhoneDiagnosticLog.record(
+                "Cast",
+                "onSessionStarted device=${PhoneDiagnosticLog.redactIdentity(session.castDevice?.friendlyName)} id=${PhoneDiagnosticLog.redactIdentity(sessionId)}"
+            )
             unmarkEndedSession(session)
             val planned = freshPlannedMigration()
             if (planned != null) {
@@ -228,7 +231,7 @@ class PhoneCastController(
             attach(session, authSource = LoadAuthSource.USER_SELECTED_RECEIVER)
         }
         override fun onSessionStartFailed(session: CastSession, error: Int) {
-            PhoneDiagnosticLog.record("Cast", "onSessionStartFailed device=${session.castDevice?.friendlyName} error=$error")
+            PhoneDiagnosticLog.record("Cast", "onSessionStartFailed device=${PhoneDiagnosticLog.redactIdentity(session.castDevice?.friendlyName)} error=$error")
             android.util.Log.w("PhoneCastController", "Cast session start failed: code=$error")
             if (freshPlannedMigration() != null) {
                 revokePlannedMigration(recordTombstone = true)
@@ -239,17 +242,17 @@ class PhoneCastController(
             onMessage("Could not connect to Cast device (error $error).")
         }
         override fun onSessionEnding(session: CastSession) {
-            PhoneDiagnosticLog.record("Cast", "onSessionEnding device=${session.castDevice?.friendlyName}")
+            PhoneDiagnosticLog.record("Cast", "onSessionEnding device=${PhoneDiagnosticLog.redactIdentity(session.castDevice?.friendlyName)}")
         }
         override fun onSessionEnded(session: CastSession, error: Int) {
-            PhoneDiagnosticLog.record("Cast", "onSessionEnded device=${session.castDevice?.friendlyName} error=$error")
+            PhoneDiagnosticLog.record("Cast", "onSessionEnded device=${PhoneDiagnosticLog.redactIdentity(session.castDevice?.friendlyName)} error=$error")
             endSession(session)
         }
         override fun onSessionResuming(session: CastSession, sessionId: String) {
-            PhoneDiagnosticLog.record("Cast", "onSessionResuming id=$sessionId")
+            PhoneDiagnosticLog.record("Cast", "onSessionResuming id=${PhoneDiagnosticLog.redactIdentity(sessionId)}")
         }
         override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
-            PhoneDiagnosticLog.record("Cast", "onSessionResumed device=${session.castDevice?.friendlyName} wasSuspended=$wasSuspended")
+            PhoneDiagnosticLog.record("Cast", "onSessionResumed device=${PhoneDiagnosticLog.redactIdentity(session.castDevice?.friendlyName)} wasSuspended=$wasSuspended")
             unmarkEndedSession(session)
             val planned = freshPlannedMigration()
             if (planned != null && session !== planned.sourceSession) {

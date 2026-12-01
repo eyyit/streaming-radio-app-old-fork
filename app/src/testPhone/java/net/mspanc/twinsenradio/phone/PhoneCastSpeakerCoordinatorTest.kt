@@ -3,6 +3,7 @@ package net.mspanc.twinsenradio.phone
 import androidx.media3.common.Player
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -120,7 +121,10 @@ class PhoneCastSpeakerCoordinatorTest {
         }
     }
 
-    private fun createCoordinator(gw: FakeGateway): Pair<PhoneCastSpeakerCoordinator, MutableList<Pair<Long, () -> Unit>>> {
+    private fun createCoordinator(
+        gw: FakeGateway,
+        memberSettleMs: Long = 0L
+    ): Pair<PhoneCastSpeakerCoordinator, MutableList<Pair<Long, () -> Unit>>> {
         var nowMs = 1_000L
         val tasks = mutableListOf<Pair<Long, () -> Unit>>()
         val coord = PhoneCastSpeakerCoordinator(
@@ -131,7 +135,8 @@ class PhoneCastSpeakerCoordinatorTest {
                 tasks.add(item)
                 val cancel: () -> Unit = { tasks.remove(item) }
                 cancel
-            }
+            },
+            memberSettleMs = memberSettleMs
         )
         return coord to tasks
     }
@@ -559,5 +564,547 @@ class PhoneCastSpeakerCoordinatorTest {
         assertFalse(coord.isBusy())
         assertEquals(1, gw.cancelledMigrations)
         assertEquals("Couldn't switch playback to All Speakers", gw.notices.last().first)
+    }
+
+    @Test
+    fun addingAndRemovingAbsorbMr2BouncesAndCatchEarlyReverts() {
+        val gw = FakeGateway()
+        var nowMs = 1_000L
+        val tasks = mutableListOf<Pair<Long, () -> Unit>>()
+        val coord = PhoneCastSpeakerCoordinator(
+            gateway = gw,
+            clockMs = { nowMs },
+            scheduleDelayed = { delay, fn ->
+                val item = (nowMs + delay) to fn
+                tasks.add(item)
+                val cancel: () -> Unit = { tasks.remove(item) }
+                cancel
+            },
+            memberSettleMs = PhoneCastSpeakerCoordinator.MEMBER_SETTLE_MS
+        )
+        val northId = "com.google.android.gms/.cast:north-1"
+        val northActive = PhoneCastSpeakerState.ActiveSpeaker(
+            id = northId,
+            name = "North Speaker",
+            kind = PhoneCastSpeakerState.SpeakerKind.SPEAKER,
+            canDeselect = true,
+            volume = 25,
+            volumeMax = 50
+        )
+
+        // 1. Add North -> +130ms optimistic active -> +210ms MR2 bounce OUT -> +770ms active again ->
+        //    must NOT finish on the optimistic blip; finishes only after 750ms continuous stability!
+        assertTrue(coord.requestAddSpeaker(northId, "North Speaker"))
+        assertTrue(northId in coord.pendingVisualOverride().holdInAvailableIds)
+
+        nowMs += 130L
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers + northActive)
+        coord.onEnvironmentChanged()
+        assertTrue("Optimistic 130ms MR2 callback must still wait for settle window", coord.isBusy())
+        assertTrue("Visual hold keeps row steady while settling", northId in coord.pendingVisualOverride().holdInAvailableIds)
+
+        // Bounce OUT 80ms later -> resets settle window, stays Adding!
+        nowMs += 80L
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers.filterNot { it.id == northId })
+        coord.onEnvironmentChanged()
+        assertTrue("Bounce out must remain in Adding state", coord.state is PhoneCastSpeakerCoordinator.OpState.Adding)
+        assertNull((coord.state as PhoneCastSpeakerCoordinator.OpState.Adding).confirmingSinceMs)
+
+        // Re-appears at +770ms -> waits 750ms -> settles cleanly!
+        nowMs += 560L
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers + northActive)
+        coord.onEnvironmentChanged()
+        assertTrue(coord.isBusy())
+
+        nowMs += PhoneCastSpeakerCoordinator.MEMBER_SETTLE_MS
+        tasks.last().second.invoke()
+        assertFalse("After 750ms continuous presence, Adding settles to Idle", coord.isBusy())
+        assertTrue(gw.notices.isEmpty())
+
+        // 2. Remove North -> +180ms optimistic removal -> +200ms MR2 bounce BACK -> +290ms removed -> 750ms settle!
+        assertTrue(coord.requestRemoveSpeaker(northId, "North Speaker"))
+        assertTrue(northId in coord.pendingVisualOverride().holdInActiveIds)
+
+        nowMs += 180L
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers.filterNot { it.id == northId })
+        coord.onEnvironmentChanged()
+        assertTrue("Optimistic removal must wait for settle window", coord.isBusy())
+
+        nowMs += 20L
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers + northActive)
+        coord.onEnvironmentChanged()
+        assertNull((coord.state as PhoneCastSpeakerCoordinator.OpState.Removing).confirmingSinceMs)
+
+        nowMs += 90L
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers.filterNot { it.id == northId })
+        coord.onEnvironmentChanged()
+        nowMs += PhoneCastSpeakerCoordinator.MEMBER_SETTLE_MS
+        tasks.last().second.invoke()
+        assertFalse(coord.isBusy())
+
+        // 3. Early revert inside 750ms settle window (e.g. 505ms drop) never declares success; times out with error!
+        val southId = "com.google.android.gms/.cast:south-1"
+        val southActive = northActive.copy(id = southId, name = "South Speaker")
+        assertTrue(coord.requestAddSpeaker(southId, "South Speaker"))
+        nowMs += 196L
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers + southActive)
+        coord.onEnvironmentChanged()
+        nowMs += 505L
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers.filterNot { it.id == southId })
+        coord.onEnvironmentChanged()
+        assertTrue(coord.isBusy())
+        // Deadline expires without South returning -> honest error notice!
+        nowMs += PhoneCastSpeakerCoordinator.MEMBER_OP_TIMEOUT_MS
+        tasks.first().second.invoke()
+        assertFalse(coord.isBusy())
+        assertEquals("Couldn't confirm adding South Speaker", gw.notices.last().first)
+        assertTrue(gw.notices.last().second)
+    }
+
+    @Test
+    fun postSettleRollbackDetectsSilentProviderDropWithinSixSeconds() {
+        val gw = FakeGateway()
+        var nowMs = 1_000L
+        val tasks = mutableListOf<Pair<Long, () -> Unit>>()
+        val coord = PhoneCastSpeakerCoordinator(
+            gateway = gw,
+            clockMs = { nowMs },
+            scheduleDelayed = { delay, fn ->
+                val item = (nowMs + delay) to fn
+                tasks.add(item)
+                val cancel: () -> Unit = { tasks.remove(item) }
+                cancel
+            },
+            memberSettleMs = PhoneCastSpeakerCoordinator.MEMBER_SETTLE_MS
+        )
+        val northId = "com.google.android.gms/.cast:north-1"
+        val northActive = PhoneCastSpeakerState.ActiveSpeaker(
+            id = northId,
+            name = "North Speaker",
+            kind = PhoneCastSpeakerState.SpeakerKind.SPEAKER,
+            canDeselect = true,
+            volume = 25,
+            volumeMax = 50
+        )
+
+        assertTrue(coord.requestAddSpeaker(northId, "North Speaker"))
+        nowMs += 125L
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers + northActive)
+        coord.onEnvironmentChanged()
+        nowMs += PhoneCastSpeakerCoordinator.MEMBER_SETTLE_MS
+        tasks.last().second.invoke()
+        assertFalse(coord.isBusy())
+        assertTrue(gw.notices.isEmpty())
+
+        // Short post-settlement bounce (105ms) that recovers MUST NOT post a false rollback error!
+        nowMs += 1_000L
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers.filterNot { it.id == northId })
+        coord.onEnvironmentChanged()
+        assertTrue("Single contradictory snapshot must wait for sustained rollback", gw.notices.isEmpty())
+        nowMs += 105L
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers + northActive)
+        coord.onEnvironmentChanged()
+        nowMs += PhoneCastSpeakerCoordinator.MEMBER_SETTLE_MS
+        tasks.toList().filter { it.first <= nowMs }.forEach { task ->
+            if (tasks.remove(task)) task.second.invoke()
+        }
+        assertTrue("Recovered short bounce must not produce rollback notice", gw.notices.isEmpty())
+
+        // Unknown membership (isIndividualMembershipKnown=false) must NEVER confirm rollback!
+        nowMs += 500L
+        gw.snap = gw.snap.copy(
+            activeSpeakers = gw.snap.activeSpeakers.filterNot { it.id == northId },
+            isIndividualMembershipKnown = false
+        )
+        coord.onEnvironmentChanged()
+        nowMs += PhoneCastSpeakerCoordinator.MEMBER_SETTLE_MS
+        tasks.toList().filter { it.first <= nowMs }.forEach { task ->
+            if (tasks.remove(task)) task.second.invoke()
+        }
+        assertTrue("Unknown membership must not confirm rollback", gw.notices.isEmpty())
+
+        // Sustained drop on known membership (3.2s after settle, held for 750ms) confirms rollback!
+        gw.snap = gw.snap.copy(
+            activeSpeakers = gw.snap.activeSpeakers.filterNot { it.id == northId },
+            isIndividualMembershipKnown = true
+        )
+        coord.onEnvironmentChanged()
+        assertTrue("Rollback must still wait for settle confirmation", gw.notices.isEmpty())
+        nowMs += PhoneCastSpeakerCoordinator.MEMBER_SETTLE_MS
+        tasks.toList().filter { it.first <= nowMs }.forEach { task ->
+            if (tasks.remove(task)) task.second.invoke()
+        }
+        assertEquals("North Speaker disconnected from the speaker group", gw.notices.last().first)
+        assertTrue(gw.notices.last().second)
+
+        // Symmetric removal rollback: short rejoin bounce recovers cleanly; sustained rejoin reports error!
+        gw.notices.clear()
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers + northActive)
+        assertTrue(coord.requestRemoveSpeaker(northId, "North Speaker"))
+        nowMs += 150L
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers.filterNot { it.id == northId })
+        coord.onEnvironmentChanged()
+        nowMs += PhoneCastSpeakerCoordinator.MEMBER_SETTLE_MS
+        tasks.toList().filter { it.first <= nowMs }.forEach { task ->
+            if (tasks.remove(task)) task.second.invoke()
+        }
+        assertFalse(coord.isBusy())
+
+        // 105ms rejoin bounce recovers -> no error
+        nowMs += 500L
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers + northActive)
+        coord.onEnvironmentChanged()
+        nowMs += 105L
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers.filterNot { it.id == northId })
+        coord.onEnvironmentChanged()
+        nowMs += PhoneCastSpeakerCoordinator.MEMBER_SETTLE_MS
+        tasks.toList().filter { it.first <= nowMs }.forEach { task ->
+            if (tasks.remove(task)) task.second.invoke()
+        }
+        assertTrue("Recovered removal bounce must not report error", gw.notices.isEmpty())
+
+        // Sustained rejoin for 750ms -> reports rejoined error
+        nowMs += 400L
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers + northActive)
+        coord.onEnvironmentChanged()
+        nowMs += PhoneCastSpeakerCoordinator.MEMBER_SETTLE_MS
+        tasks.toList().filter { it.first <= nowMs }.forEach { task ->
+            if (tasks.remove(task)) task.second.invoke()
+        }
+        assertEquals("North Speaker rejoined the speaker group", gw.notices.last().first)
+        assertTrue(gw.notices.last().second)
+    }
+
+    @Test
+    fun rapidAddTapsPromoteToQueuedBulkAddWithoutDroppingTaps() {
+        val gw = FakeGateway()
+        var nowMs = 1_000L
+        val tasks = mutableListOf<Pair<Long, () -> Unit>>()
+        val coord = PhoneCastSpeakerCoordinator(
+            gateway = gw,
+            clockMs = { nowMs },
+            scheduleDelayed = { delay, fn ->
+                val item = (nowMs + delay) to fn
+                tasks.add(item)
+                val cancel: () -> Unit = { tasks.remove(item) }
+                cancel
+            },
+            memberSettleMs = PhoneCastSpeakerCoordinator.MEMBER_SETTLE_MS
+        )
+        val northId = "com.google.android.gms/.cast:north-1"
+        val southId = "com.google.android.gms/.cast:south-1"
+
+        assertTrue(coord.requestAddSpeaker(northId, "North Speaker"))
+        assertTrue(coord.canQueueAddWhileBusy())
+        // User taps South 200ms later while North is still settling -> promoted to BulkAdding(2)!
+        nowMs += 200L
+        assertTrue(coord.requestAddSpeaker(southId, "South Speaker"))
+        assertTrue(coord.state is PhoneCastSpeakerCoordinator.OpState.BulkAdding)
+        assertTrue(coord.isRouteAdding(northId))
+        assertTrue(coord.isRouteAdding(southId))
+        assertEquals("South must wait for North to settle before selectRoute", 1, gw.selectedMr2Calls.size)
+
+        // North settles -> South automatically selected next!
+        gw.snap = gw.snap.copy(
+            activeSpeakers = gw.snap.activeSpeakers + PhoneCastSpeakerState.ActiveSpeaker(
+                id = northId, name = "North Speaker", kind = PhoneCastSpeakerState.SpeakerKind.SPEAKER,
+                canDeselect = true, volume = 25, volumeMax = 50
+            ),
+            addableSpeakers = gw.snap.addableSpeakers.filterNot { it.id == northId }
+        )
+        coord.onEnvironmentChanged()
+        nowMs += PhoneCastSpeakerCoordinator.MEMBER_SETTLE_MS
+        tasks.toList().filter { it.first <= nowMs }.forEach { task ->
+            if (tasks.remove(task)) task.second.invoke()
+        }
+        assertEquals(2, gw.selectedMr2Calls.size)
+        assertEquals(southId, gw.selectedMr2Calls[1].second)
+
+        // South settles -> Idle cleanly!
+        gw.snap = gw.snap.copy(
+            activeSpeakers = gw.snap.activeSpeakers + PhoneCastSpeakerState.ActiveSpeaker(
+                id = southId, name = "South Speaker", kind = PhoneCastSpeakerState.SpeakerKind.SPEAKER,
+                canDeselect = true, volume = 25, volumeMax = 50
+            ),
+            addableSpeakers = gw.snap.addableSpeakers.filterNot { it.id == southId }
+        )
+        coord.onEnvironmentChanged()
+        nowMs += PhoneCastSpeakerCoordinator.MEMBER_SETTLE_MS
+        tasks.toList().filter { it.first <= nowMs }.forEach { task ->
+            if (tasks.remove(task)) task.second.invoke()
+        }
+        assertFalse(coord.isBusy())
+        assertTrue(gw.notices.isEmpty())
+
+        // Even after South settled second, sustained drop of North within 6s still reports North's disconnect!
+        nowMs += 1_500L
+        gw.snap = gw.snap.copy(
+            activeSpeakers = gw.snap.activeSpeakers.filterNot { it.id == northId }
+        )
+        coord.onEnvironmentChanged()
+        nowMs += PhoneCastSpeakerCoordinator.MEMBER_SETTLE_MS
+        tasks.toList().filter { it.first <= nowMs }.forEach { task ->
+            if (tasks.remove(task)) task.second.invoke()
+        }
+        assertEquals(listOf("North Speaker disconnected from the speaker group" to true), gw.notices)
+    }
+
+    @Test
+    fun rollbackDuringLongRunningBulkAddSurvivesWatchExpiryAndPreventsFalseSuccess() {
+        val gw = FakeGateway()
+        var nowMs = 1_000L
+        val tasks = mutableListOf<Pair<Long, () -> Unit>>()
+        fun runDue() {
+            while (true) {
+                val due = tasks.filter { it.first <= nowMs }.minByOrNull { it.first } ?: break
+                tasks.remove(due)
+                due.second.invoke()
+            }
+        }
+        val coord = PhoneCastSpeakerCoordinator(
+            gateway = gw,
+            clockMs = { nowMs },
+            scheduleDelayed = { delay, fn ->
+                val item = (nowMs + delay) to fn
+                tasks.add(item)
+                val cancel: () -> Unit = { tasks.remove(item) }
+                cancel
+            },
+            memberSettleMs = PhoneCastSpeakerCoordinator.MEMBER_SETTLE_MS
+        )
+        val northId = "com.google.android.gms/.cast:north-1"
+        val southId = "com.google.android.gms/.cast:south-1"
+        val northActive = PhoneCastSpeakerState.ActiveSpeaker(
+            id = northId, name = "North Speaker", kind = PhoneCastSpeakerState.SpeakerKind.SPEAKER,
+            canDeselect = true, volume = 25, volumeMax = 50
+        )
+        val southActive = northActive.copy(id = southId, name = "South Speaker")
+
+        assertTrue(
+            coord.requestBulkAdd(
+                listOf(
+                    PhoneCastSpeakerCoordinator.TargetItem(northId, "North Speaker"),
+                    PhoneCastSpeakerCoordinator.TargetItem(southId, "South Speaker")
+                )
+            )
+        )
+        // North settles at t = 1875 (6s watch expires at 7875); South starts at t = 1875 (8s deadline = 9875).
+        nowMs += 125L
+        gw.snap = gw.snap.copy(
+            activeSpeakers = gw.snap.activeSpeakers + northActive,
+            addableSpeakers = gw.snap.addableSpeakers.filterNot { it.id == northId }
+        )
+        coord.onEnvironmentChanged()
+        nowMs += PhoneCastSpeakerCoordinator.MEMBER_SETTLE_MS
+        runDue()
+        assertEquals(1, (coord.state as PhoneCastSpeakerCoordinator.OpState.BulkAdding).completedCount)
+
+        // 3.2s later while South is STILL pending, North drops and stays dropped for 750ms!
+        nowMs += 3_200L
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers.filterNot { it.id == northId })
+        coord.onEnvironmentChanged()
+        nowMs += PhoneCastSpeakerCoordinator.MEMBER_SETTLE_MS
+        runDue()
+        assertEquals(
+            "Mid-bulk rollback of North must decrement BulkAdding completedCount",
+            0,
+            (coord.state as PhoneCastSpeakerCoordinator.OpState.BulkAdding).completedCount
+        )
+
+        // Advance past North's original 6s watch expiry (t = 8200 > 7875), THEN South settles!
+        nowMs = 8_200L
+        gw.snap = gw.snap.copy(
+            activeSpeakers = gw.snap.activeSpeakers + southActive,
+            addableSpeakers = gw.snap.addableSpeakers.filterNot { it.id == southId }
+        )
+        coord.onEnvironmentChanged()
+        nowMs += PhoneCastSpeakerCoordinator.MEMBER_SETTLE_MS
+        runDue()
+        assertFalse(coord.isBusy())
+        assertTrue("Bulk completion must preserve North's disconnect as an error", gw.notices.last().second)
+        assertTrue(gw.notices.last().first.contains("Added 1 of 2 speakers"))
+        assertTrue(gw.notices.last().first.contains("North Speaker disconnected from the speaker group"))
+    }
+
+    @Test
+    fun settlingAnotherMemberBetweenWatchExpiryAndRollbackConfirmationPreservesPendingRollback() {
+        val gw = FakeGateway()
+        var nowMs = 0L
+        val tasks = mutableListOf<Pair<Long, () -> Unit>>()
+        fun runDue() {
+            while (true) {
+                val due = tasks.filter { it.first <= nowMs }.minByOrNull { it.first } ?: break
+                tasks.remove(due)
+                due.second.invoke()
+            }
+        }
+        val coord = PhoneCastSpeakerCoordinator(
+            gateway = gw,
+            clockMs = { nowMs },
+            scheduleDelayed = { delay, fn ->
+                val item = (nowMs + delay) to fn
+                tasks.add(item)
+                val cancel: () -> Unit = { tasks.remove(item) }
+                cancel
+            },
+            memberSettleMs = PhoneCastSpeakerCoordinator.MEMBER_SETTLE_MS
+        )
+        val northId = "com.google.android.gms/.cast:north-1"
+        val southId = "com.google.android.gms/.cast:south-1"
+        val northActive = PhoneCastSpeakerState.ActiveSpeaker(
+            id = northId, name = "North Speaker", kind = PhoneCastSpeakerState.SpeakerKind.SPEAKER,
+            canDeselect = true, volume = 25, volumeMax = 50
+        )
+        val southActive = northActive.copy(id = southId, name = "South Speaker")
+
+        assertTrue(
+            coord.requestBulkAdd(
+                listOf(
+                    PhoneCastSpeakerCoordinator.TargetItem(northId, "North Speaker"),
+                    PhoneCastSpeakerCoordinator.TargetItem(southId, "South Speaker")
+                )
+            )
+        )
+        // North settles at t = 750ms -> 6s watch expires at t = 6,750ms; South starts at t = 750ms.
+        gw.snap = gw.snap.copy(
+            activeSpeakers = gw.snap.activeSpeakers + northActive,
+            addableSpeakers = gw.snap.addableSpeakers.filterNot { it.id == northId }
+        )
+        coord.onEnvironmentChanged()
+        nowMs = 750L
+        runDue()
+        assertEquals(1, (coord.state as PhoneCastSpeakerCoordinator.OpState.BulkAdding).completedCount)
+
+        // South begins confirming at t = 6,100ms (will settle at t = 6,850ms — AFTER North's 6,750ms expiry!).
+        nowMs = 6_100L
+        gw.snap = gw.snap.copy(
+            activeSpeakers = gw.snap.activeSpeakers + southActive,
+            addableSpeakers = gw.snap.addableSpeakers.filterNot { it.id == southId }
+        )
+        coord.onEnvironmentChanged()
+
+        // North disappears at t = 6,650ms (100ms BEFORE expiry at 6,750ms -> rollback confirms at 7,400ms!).
+        nowMs = 6_650L
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers.filterNot { it.id == northId })
+        coord.onEnvironmentChanged()
+
+        // South settles at t = 6,850ms (AFTER North's 6,750ms expiry, BEFORE North's 7,400ms rollback confirmation!).
+        nowMs = 6_850L
+        runDue()
+        assertFalse(coord.isBusy())
+
+        // At t = 7,400ms, North's preserved rollback confirmation timer fires and MUST report North's disconnect!
+        nowMs = 7_400L
+        runDue()
+        assertEquals(
+            "Settling South after North's expiry must not discard North's pending rollback confirmation",
+            listOf("North Speaker disconnected from the speaker group" to true),
+            gw.notices
+        )
+    }
+
+    @Test
+    fun deadlineEnforcesFullSettlementPredicateAndBoundedFinalGrace() {
+        val gw = FakeGateway()
+        var nowMs = 1_000L
+        val tasks = mutableListOf<Pair<Long, () -> Unit>>()
+        val coord = PhoneCastSpeakerCoordinator(
+            gateway = gw,
+            clockMs = { nowMs },
+            scheduleDelayed = { delay, fn ->
+                val item = (nowMs + delay) to fn
+                tasks.add(item)
+                val cancel: () -> Unit = { tasks.remove(item) }
+                cancel
+            },
+            memberSettleMs = PhoneCastSpeakerCoordinator.MEMBER_SETTLE_MS
+        )
+        val northId = "com.google.android.gms/.cast:north-1"
+        val southId = "com.google.android.gms/.cast:south-1"
+        val northActive = PhoneCastSpeakerState.ActiveSpeaker(
+            id = northId, name = "North Speaker", kind = PhoneCastSpeakerState.SpeakerKind.SPEAKER,
+            canDeselect = true, volume = 25, volumeMax = 50
+        )
+        val southActive = northActive.copy(id = southId, name = "South Speaker")
+
+        // Case 1: Momentary snapshot at exact 8s deadline with confirmingSinceMs == null MUST NOT declare settled!
+        assertTrue(coord.requestAddSpeaker(northId, "North Speaker"))
+        nowMs += PhoneCastSpeakerCoordinator.MEMBER_OP_TIMEOUT_MS
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers + northActive)
+        val timeout1 = tasks.removeAt(0)
+        timeout1.second.invoke()
+        assertFalse(coord.isBusy())
+        assertEquals("Couldn't confirm adding North Speaker", gw.notices.last().first)
+        assertTrue(gw.notices.last().second)
+
+        // Case 2: Appears 50ms before deadline (7950ms) -> deadline at 8000ms enters bounded final grace (700ms);
+        // bouncing out during final grace fails immediately!
+        gw.notices.clear()
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers.filterNot { it.id == northId })
+        assertTrue(coord.requestAddSpeaker(northId, "North Speaker"))
+        nowMs += PhoneCastSpeakerCoordinator.MEMBER_OP_TIMEOUT_MS - 50L
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers + northActive)
+        coord.onEnvironmentChanged()
+        assertNotNull((coord.state as PhoneCastSpeakerCoordinator.OpState.Adding).confirmingSinceMs)
+
+        // Deadline fires 50ms later -> must NOT settle after only 50ms; enters finalSettleGrace!
+        nowMs += 50L
+        val opDeadline = tasks.minByOrNull { it.first }!!
+        tasks.remove(opDeadline)
+        opDeadline.second.invoke()
+        assertTrue("Must remain busy in bounded final settle grace", coord.isBusy())
+        assertTrue((coord.state as PhoneCastSpeakerCoordinator.OpState.Adding).finalSettleGrace)
+
+        // Bounce out during final grace -> immediate failure!
+        nowMs += 100L
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers.filterNot { it.id == northId })
+        coord.onEnvironmentChanged()
+        assertFalse(coord.isBusy())
+        assertEquals("Couldn't confirm adding North Speaker", gw.notices.last().first)
+
+        // Case 3: Appears 50ms before deadline -> stays present for full 750ms -> settles cleanly via grace timer!
+        gw.notices.clear()
+        tasks.clear()
+        assertTrue(coord.requestAddSpeaker(southId, "South Speaker"))
+        nowMs += PhoneCastSpeakerCoordinator.MEMBER_OP_TIMEOUT_MS - 50L
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers + southActive)
+        coord.onEnvironmentChanged()
+        nowMs += 50L
+        val opDeadline3 = tasks.minByOrNull { it.first }!!
+        tasks.remove(opDeadline3)
+        opDeadline3.second.invoke()
+        assertTrue((coord.state as PhoneCastSpeakerCoordinator.OpState.Adding).finalSettleGrace)
+
+        nowMs += 700L // full 50 + 700 = 750ms continuous presence
+        val graceDeadline = tasks.minByOrNull { it.first }!!
+        tasks.remove(graceDeadline)
+        graceDeadline.second.invoke()
+        assertFalse("Full 750ms across deadline must settle cleanly via grace timer", coord.isBusy())
+        assertTrue(gw.notices.isEmpty())
+
+        // Case 4: Reverse timer order — onEnvironmentChanged settles at exact 750ms BEFORE grace timer fires;
+        // stale grace timer firing afterward must be a clean no-op!
+        gw.notices.clear()
+        tasks.clear()
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers.filterNot { it.id == southId })
+        assertTrue(coord.requestAddSpeaker(southId, "South Speaker"))
+        nowMs += PhoneCastSpeakerCoordinator.MEMBER_OP_TIMEOUT_MS - 50L
+        gw.snap = gw.snap.copy(activeSpeakers = gw.snap.activeSpeakers + southActive)
+        coord.onEnvironmentChanged()
+        nowMs += 50L
+        val opDeadline4 = tasks.minByOrNull { it.first }!!
+        tasks.remove(opDeadline4)
+        opDeadline4.second.invoke()
+        assertTrue((coord.state as PhoneCastSpeakerCoordinator.OpState.Adding).finalSettleGrace)
+
+        nowMs += 700L
+        val savedGraceTimer = tasks.minByOrNull { it.first }!!
+        coord.onEnvironmentChanged()
+        assertFalse("Environment update at full 750ms must settle cleanly before grace timer", coord.isBusy())
+        assertTrue(gw.notices.isEmpty())
+        // Stale grace timer firing afterwards must not emit an error or alter state.
+        savedGraceTimer.second.invoke()
+        assertFalse(coord.isBusy())
+        assertTrue(gw.notices.isEmpty())
     }
 }

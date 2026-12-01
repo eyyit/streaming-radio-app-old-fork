@@ -70,7 +70,9 @@
     <string name="cast_speakers_status_switching">Switching playback to %1$s…</string>
     <string name="cast_speakers_status_handoff">Moving playback to this device…</string>
     <string name="cast_speakers_err_add_unconfirmed">Couldn\'t confirm adding %1$s</string>
+    <string name="cast_speakers_err_add_dropped">%1$s disconnected from the speaker group</string>
     <string name="cast_speakers_err_remove_unconfirmed">Couldn\'t confirm removing %1$s</string>
+    <string name="cast_speakers_err_remove_reverted">%1$s rejoined the speaker group</string>
     <string name="cast_speakers_err_bulk_partial">Added %1$d of %2$d speakers</string>
     <string name="cast_speakers_err_move_failed">Couldn\'t move playback to %1$s</string>
     <string name="cast_speakers_err_move_partial">Moved playback to %1$s (%2$d of %3$d other speakers reconnected)</string>

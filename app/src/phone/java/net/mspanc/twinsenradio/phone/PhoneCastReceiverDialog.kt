@@ -46,6 +46,7 @@ import com.google.android.gms.cast.framework.CastSession
 import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import net.mspanc.twinsenradio.R
 import net.mspanc.twinsenradio.data.AppearanceTheme
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /** Only the controller dialog changes; the SDK chooser and system switcher remain standard. */
@@ -129,6 +130,14 @@ internal class PhoneCastReceiverDialog(context: Context) :
     private val activeRowHolders = linkedMapOf<String, ActiveRowHolder>()
     private val addRowHolders = linkedMapOf<String, AvailableRowHolder>()
     private val switchRowHolders = linkedMapOf<String, AvailableRowHolder>()
+    private var displayedActiveIds: List<String> = emptyList()
+    private var displayedAddIds: List<String> = emptyList()
+    private var displayedSwitchIds: List<String> = emptyList()
+    private val cachedActiveById = linkedMapOf<String, PhoneCastSpeakerState.ActiveSpeaker>()
+    private val cachedAvailableById = linkedMapOf<String, PhoneCastSpeakerState.AvailableSpeaker>()
+    private var scrollView: AnchoredScrollView? = null
+    private var bodyContentView: LinearLayout? = null
+    private var pendingScrollAnchorListener: ViewTreeObserver.OnPreDrawListener? = null
     private var lastLoggedSpeakersSummary: String? = null
     private var localErrorNotice: String? = null
 
@@ -480,14 +489,17 @@ internal class PhoneCastReceiverDialog(context: Context) :
         emptyStateView = emptyTv
         bodyCol.addView(emptyTv, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
 
-        val scrollBody = ScrollView(context).apply {
+        val scrollBody = AnchoredScrollView(context).apply {
             tag = "cast_speakers_scroll_body"
             isFillViewport = false
             isVerticalScrollBarEnabled = true
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             setBackgroundColor(Color.TRANSPARENT)
+            onExplicitRevealRequest = { clearPendingScrollAnchor() }
             addView(bodyCol, ViewGroup.LayoutParams(-1, -2))
         }
+        scrollView = scrollBody
+        bodyContentView = bodyCol
 
         // Sticky Footer
         val footerDivider = View(context).apply {
@@ -724,6 +736,8 @@ internal class PhoneCastReceiverDialog(context: Context) :
     override fun onStop() {
         chromeAdapter?.detach()
         chromeAdapter = null
+        clearPendingScrollAnchor()
+        scrollView?.clearFocusSuppression()
         volumeAttachmentEpoch += 1
         invalidateGroupVolumeGesture()
         cancelPendingMemberVolumes()
@@ -748,8 +762,23 @@ internal class PhoneCastReceiverDialog(context: Context) :
         activeMemberDrags.clear()
         boundMemberDragIdentities.clear()
         memberSettleUntilMs.clear()
+        displayedActiveIds = emptyList()
+        displayedAddIds = emptyList()
+        displayedSwitchIds = emptyList()
+        cachedActiveById.clear()
+        cachedAvailableById.clear()
         localErrorNotice = null
         super.onStop()
+    }
+
+    private fun clearPendingScrollAnchor() {
+        val listener = pendingScrollAnchorListener ?: return
+        pendingScrollAnchorListener = null
+        runCatching {
+            scrollView?.viewTreeObserver?.let { vto ->
+                if (vto.isAlive) vto.removeOnPreDrawListener(listener)
+            }
+        }
     }
 
     private fun invalidateGroupVolumeGesture() {
@@ -1122,9 +1151,12 @@ internal class PhoneCastReceiverDialog(context: Context) :
         }
     }
 
-    internal fun applySpeakerSnapshotForTest(full: PhoneCastRouting.FullSpeakerSnapshot) {
+    internal fun applySpeakerSnapshotForTest(
+        full: PhoneCastRouting.FullSpeakerSnapshot,
+        coordinator: PhoneCastSpeakerCoordinator? = null
+    ) {
         val receiver = ownedReceiver()
-        refreshSpeakers(receiver, receiver != null, full, null)
+        refreshSpeakers(receiver, receiver != null, full, coordinator)
     }
 
     private fun refreshSpeakers(
@@ -1136,15 +1168,41 @@ internal class PhoneCastReceiverDialog(context: Context) :
         val activeCol = activeContainer ?: return
         val addCol = addContainer ?: return
         val switchCol = switchContainer ?: return
-        val snapshot = full.state
+        val rawSnapshot = full.state
 
-        val telemetry = "controller=${full.controllerId ?: "none"} active=${snapshot.activeSpeakers.size} " +
-            "selectable=${full.selectableMr2Count} deselectable=${full.deselectableMr2Count} " +
-            "add=${snapshot.addableSpeakers.size} switch=${snapshot.switchableSpeakers.size} ax=${full.axDiscoveredCount}"
+        val activeIdsRedacted = PhoneDiagnosticLog.redactIdList(rawSnapshot.activeSpeakers.map { it.id })
+        val controllerRedacted = PhoneDiagnosticLog.redactIdentity(full.controllerId ?: "none")
+        val axSelectedRedacted = PhoneDiagnosticLog.redactIdentity(full.selectedAxId ?: "none")
+        val telemetry = "controller=$controllerRedacted active=${rawSnapshot.activeSpeakers.size} " +
+            "activeIds=$activeIdsRedacted selectable=${full.selectableMr2Count} " +
+            "deselectable=${full.deselectableMr2Count} add=${rawSnapshot.addableSpeakers.size} " +
+            "switch=${rawSnapshot.switchableSpeakers.size} ax=${full.axDiscoveredCount} " +
+            "axSelected=$axSelectedRedacted op=${coordinator?.statusSummaryForLog() ?: "none"}"
         if (telemetry != lastLoggedSpeakersSummary) {
             lastLoggedSpeakersSummary = telemetry
             PhoneDiagnosticLog.record("CastSpeakers", telemetry)
         }
+
+        val visualOverride = coordinator?.pendingVisualOverride() ?: PhoneCastSpeakerCoordinator.PendingVisualOverride()
+        val snapshot = stabilizeDisplaySnapshot(
+            raw = rawSnapshot,
+            override = visualOverride,
+            cachedActive = cachedActiveById,
+            cachedAvailable = cachedAvailableById,
+            previousActiveOrder = displayedActiveIds
+        )
+        snapshot.activeSpeakers.forEach { cachedActiveById[it.id] = it }
+        snapshot.addableSpeakers.forEach { cachedAvailableById[it.id] = it }
+
+        val targetActiveOrder = snapshot.activeSpeakers.map { it.id }
+        val targetAddOrder = snapshot.addableSpeakers.map { it.id }
+        val targetSwitchOrder = snapshot.switchableSpeakers.map { it.id }
+        val structureChanged = displayedActiveIds != targetActiveOrder ||
+            displayedAddIds != targetAddOrder ||
+            displayedSwitchIds != targetSwitchOrder
+        val scrollAnchor = if (structureChanged) {
+            captureScrollAnchor(targetActiveOrder.toSet(), targetAddOrder.toSet(), targetSwitchOrder.toSet())
+        } else null
 
         val count = snapshot.activeSpeakers.size.coerceAtLeast(if (owned) 1 else 0)
         activeBadge?.text = context.resources.getQuantityString(R.plurals.cast_speakers_connected_count, count, count)
@@ -1156,7 +1214,11 @@ internal class PhoneCastReceiverDialog(context: Context) :
         val showIndividualSliders = snapshot.activeSpeakers.size > 1
         val coordinatorBusy = coordinator?.isBusy() == true
 
-        // Reconcile PLAYING NOW rows stably in place
+        if (structureChanged) {
+            scrollView?.beginReconcileFocusSuppression()
+        }
+
+        // Reconcile PLAYING NOW rows stably in place without removeAllViews()
         activeSectionLabel?.visibility = if (snapshot.activeSpeakers.isEmpty()) View.GONE else View.VISIBLE
         reconcileActiveRows(
             container = activeCol,
@@ -1207,6 +1269,10 @@ internal class PhoneCastReceiverDialog(context: Context) :
             boundControllerId = boundControllerId
         )
 
+        displayedActiveIds = targetActiveOrder
+        displayedAddIds = targetAddOrder
+        displayedSwitchIds = targetSwitchOrder
+
         // Explicit empty/unavailable state
         emptyStateView?.apply {
             val msg = when {
@@ -1218,6 +1284,93 @@ internal class PhoneCastReceiverDialog(context: Context) :
             text = msg.orEmpty()
             visibility = if (msg == null) View.GONE else View.VISIBLE
         }
+
+        if (structureChanged) {
+            scrollView?.finishReconcilePass()
+        }
+
+        if (scrollAnchor != null) {
+            restoreScrollAnchorOnPreDraw(scrollAnchor.first, scrollAnchor.second)
+        }
+    }
+
+    private fun topRelativeToBody(view: View, body: View): Int {
+        var top = 0
+        var cur: View? = view
+        while (cur != null && cur !== body) {
+            top += cur.top
+            cur = cur.parent as? View
+        }
+        return top
+    }
+
+    private fun captureScrollAnchor(
+        targetActiveIds: Set<String>,
+        targetAddIds: Set<String>,
+        targetSwitchIds: Set<String>
+    ): Pair<View, Int>? {
+        val sv = scrollView ?: return null
+        val body = bodyContentView ?: return null
+        if (sv.scrollY <= 0) return null
+        val candidates = mutableListOf<View>()
+        activeRowHolders.forEach { (id, holder) ->
+            if (id in targetActiveIds && holder.root.visibility == View.VISIBLE) candidates.add(holder.root)
+        }
+        addHeaderRow?.takeIf { it.visibility == View.VISIBLE && targetAddIds.isNotEmpty() }?.let(candidates::add)
+        addRowHolders.forEach { (id, holder) ->
+            if (id in targetAddIds && holder.root.visibility == View.VISIBLE) candidates.add(holder.root)
+        }
+        switchHeaderCol?.takeIf { it.visibility == View.VISIBLE && targetSwitchIds.isNotEmpty() }?.let(candidates::add)
+        switchRowHolders.forEach { (id, holder) ->
+            if (id in targetSwitchIds && holder.root.visibility == View.VISIBLE) candidates.add(holder.root)
+        }
+        val scrollY = sv.scrollY
+        var bestVisible: Pair<View, Int>? = null
+        var bestVisibleTop = Int.MAX_VALUE
+        var bestIntersecting: Pair<View, Int>? = null
+        var bestIntersectingTop = Int.MAX_VALUE
+        for (view in candidates) {
+            val top = topRelativeToBody(view, body)
+            val bottom = top + view.height
+            if (bottom <= scrollY) continue
+            val offset = top - scrollY
+            if (top < bestIntersectingTop) {
+                bestIntersectingTop = top
+                bestIntersecting = view to offset
+            }
+            if (top >= scrollY && top < bestVisibleTop) {
+                bestVisibleTop = top
+                bestVisible = view to offset
+            }
+        }
+        return bestVisible ?: bestIntersecting
+    }
+
+    private fun restoreScrollAnchorOnPreDraw(anchorView: View, viewportOffset: Int) {
+        val sv = scrollView ?: return
+        val body = bodyContentView ?: return
+        clearPendingScrollAnchor()
+        val listener = object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (sv.viewTreeObserver.isAlive) {
+                    sv.viewTreeObserver.removeOnPreDrawListener(this)
+                }
+                if (pendingScrollAnchorListener !== this) return true
+                pendingScrollAnchorListener = null
+                sv.clearFocusSuppression()
+                if (anchorView.visibility == View.VISIBLE && anchorView.parent != null) {
+                    val newTop = topRelativeToBody(anchorView, body)
+                    val maxScroll = (body.height - sv.height).coerceAtLeast(0)
+                    val targetY = (newTop - viewportOffset).coerceIn(0, maxScroll)
+                    if (targetY != sv.scrollY) {
+                        sv.scrollTo(0, targetY)
+                    }
+                }
+                return true
+            }
+        }
+        pendingScrollAnchorListener = listener
+        sv.viewTreeObserver.addOnPreDrawListener(listener)
     }
 
     private fun reconcileActiveRows(
@@ -1232,29 +1385,35 @@ internal class PhoneCastReceiverDialog(context: Context) :
         boundClient: RemoteMediaClient?,
         boundControllerId: String?
     ) {
-        val targetIds = speakers.map { it.id }
-        val existingIds = activeRowHolders.keys.toList()
-        val needsReorder = existingIds != targetIds
-        if (needsReorder) {
-            val toKeep = targetIds.toSet()
-            activeRowHolders.keys.filter { it !in toKeep }.forEach { evictedId ->
-                activeRowHolders.remove(evictedId)
-                boundMemberDragIdentities.remove(evictedId)
-                activeMemberDrags.remove(evictedId)
-                memberTouchInProgress.remove(evictedId)
-                memberSettleUntilMs.remove(evictedId)
-                memberPendingVolumeRunnables.remove(evictedId)?.let { mainHandler.removeCallbacks(it) }
+        val toKeep = speakers.map { it.id }.toSet()
+        activeRowHolders.keys.filter { it !in toKeep }.forEach { evictedId ->
+            activeRowHolders.remove(evictedId)?.let { holder ->
+                if (holder.root.hasFocus()) holder.root.clearFocus()
+                container.removeView(holder.root)
             }
-            container.removeAllViews()
+            boundMemberDragIdentities.remove(evictedId)
+            activeMemberDrags.remove(evictedId)
+            memberTouchInProgress.remove(evictedId)
+            memberSettleUntilMs.remove(evictedId)
+            memberPendingVolumeRunnables.remove(evictedId)?.let { mainHandler.removeCallbacks(it) }
         }
 
         speakers.forEachIndexed { idx, speaker ->
             val holder = activeRowHolders.getOrPut(speaker.id) { createActiveRowHolder(speaker) }
-            if (needsReorder) {
-                container.addView(
-                    holder.root,
-                    LinearLayout.LayoutParams(-1, -2).apply { if (idx > 0) topMargin = dp(8) }
-                )
+            val lp = (holder.root.layoutParams as? LinearLayout.LayoutParams)
+                ?: LinearLayout.LayoutParams(-1, -2)
+            val desiredTop = if (idx > 0) dp(8) else 0
+            if (lp.topMargin != desiredTop) {
+                lp.topMargin = desiredTop
+                holder.root.layoutParams = lp
+            }
+            val currentIdx = container.indexOfChild(holder.root)
+            if (currentIdx == -1) {
+                container.addView(holder.root, idx.coerceAtMost(container.childCount), lp)
+            } else if (currentIdx != idx) {
+                if (holder.root.hasFocus()) holder.root.clearFocus()
+                container.removeView(holder.root)
+                container.addView(holder.root, idx.coerceAtMost(container.childCount), lp)
             }
             bindActiveRowHolder(
                 holder = holder,
@@ -1703,22 +1862,30 @@ internal class PhoneCastReceiverDialog(context: Context) :
         boundClient: RemoteMediaClient?,
         boundControllerId: String?
     ) {
-        val targetIds = speakers.map { it.id }
-        val existingIds = holders.keys.toList()
-        val needsReorder = existingIds != targetIds
-        if (needsReorder) {
-            val toKeep = targetIds.toSet()
-            holders.keys.filter { it !in toKeep }.forEach { holders.remove(it) }
-            container.removeAllViews()
+        val toKeep = speakers.map { it.id }.toSet()
+        holders.keys.filter { it !in toKeep }.forEach { evictedId ->
+            holders.remove(evictedId)?.let { holder ->
+                if (holder.root.hasFocus()) holder.root.clearFocus()
+                container.removeView(holder.root)
+            }
         }
 
         speakers.forEachIndexed { idx, speaker ->
             val holder = holders.getOrPut(speaker.id) { createAvailableRowHolder(speaker) }
-            if (needsReorder) {
-                container.addView(
-                    holder.root,
-                    LinearLayout.LayoutParams(-1, -2).apply { if (idx > 0) topMargin = dp(6) }
-                )
+            val lp = (holder.root.layoutParams as? LinearLayout.LayoutParams)
+                ?: LinearLayout.LayoutParams(-1, -2)
+            val desiredTop = if (idx > 0) dp(6) else 0
+            if (lp.topMargin != desiredTop) {
+                lp.topMargin = desiredTop
+                holder.root.layoutParams = lp
+            }
+            val currentIdx = container.indexOfChild(holder.root)
+            if (currentIdx == -1) {
+                container.addView(holder.root, idx.coerceAtMost(container.childCount), lp)
+            } else if (currentIdx != idx) {
+                if (holder.root.hasFocus()) holder.root.clearFocus()
+                container.removeView(holder.root)
+                container.addView(holder.root, idx.coerceAtMost(container.childCount), lp)
             }
             bindAvailableRowHolder(
                 holder = holder,
@@ -1829,7 +1996,8 @@ internal class PhoneCastReceiverDialog(context: Context) :
         holder.actionWrap.visibility = View.VISIBLE
 
         if (speaker.canAddToGroup) {
-            val enabled = owned && boundControllerId != null && !coordinatorBusy
+            val enabled = owned && boundControllerId != null &&
+                (!coordinatorBusy || coordinator?.canQueueAddWhileBusy() == true)
             holder.actionWrap.tag = "cast_add_speaker_${PhoneCastSpeakerState.canonicalKey(speaker.id)}"
             holder.actionWrap.contentDescription = context.getString(R.string.cast_speakers_add_desc, speaker.name)
             holder.actionWrap.isEnabled = enabled
@@ -2156,6 +2324,55 @@ internal class PhoneCastReceiverDialog(context: Context) :
         }
     }
 
+    /**
+     * Suppresses reconciliation-induced focus-jump scrolling across the active row update and its
+     * ensuing layout pass, while preserving explicit rectangle/accessibility reveal requests
+     * (`ACTION_SHOW_ON_SCREEN` / `requestChildRectangleOnScreen`) and normal DPAD/keyboard focus
+     * scrolling once layout finishes.
+     */
+    private class AnchoredScrollView(context: Context) : ScrollView(context) {
+        var onExplicitRevealRequest: (() -> Unit)? = null
+        private var suppressFocusScrollUntilPostLayout = false
+        private var inExplicitRectRequest = false
+
+        fun beginReconcileFocusSuppression() {
+            suppressFocusScrollUntilPostLayout = true
+        }
+
+        fun finishReconcilePass() {
+            if (!isLayoutRequested) {
+                suppressFocusScrollUntilPostLayout = false
+            }
+        }
+
+        fun clearFocusSuppression() {
+            suppressFocusScrollUntilPostLayout = false
+        }
+
+        override fun requestChildRectangleOnScreen(
+            child: View,
+            rectangle: Rect,
+            immediate: Boolean
+        ): Boolean {
+            onExplicitRevealRequest?.invoke()
+            inExplicitRectRequest = true
+            return try {
+                super.requestChildRectangleOnScreen(child, rectangle, immediate)
+            } finally {
+                inExplicitRectRequest = false
+            }
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            super.onLayout(changed, l, t, r, b)
+            suppressFocusScrollUntilPostLayout = false
+        }
+
+        override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect): Int =
+            if (suppressFocusScrollUntilPostLayout && !inExplicitRectRequest) 0
+            else super.computeScrollDeltaToGetChildRectOnScreen(rect)
+    }
+
     private data class ActiveRowHolder(
         val root: LinearLayout,
         val icon: ImageView,
@@ -2181,7 +2398,7 @@ internal class PhoneCastReceiverDialog(context: Context) :
         val pendingText: TextView
     )
 
-    private companion object {
+    internal companion object {
         val MODAL_SURFACE = PhoneUi.SURFACE
         val MODAL_CARD = PhoneUi.CONTROL
         val MODAL_ROW = PhoneUi.FIELD
@@ -2191,5 +2408,128 @@ internal class PhoneCastReceiverDialog(context: Context) :
         const val RIPPLE_COLOR = 0x33ffffff
         const val VOLUME_SETTLE_MS = 700L
         const val MEMBER_VOLUME_COALESCE_MS = 80L
+
+        private fun matchesRouteId(a: String, b: String): Boolean =
+            a == b || (PhoneCastSpeakerState.isVerifiedGmsCastRouteId(a) &&
+                PhoneCastSpeakerState.isVerifiedGmsCastRouteId(b) &&
+                PhoneCastSpeakerState.canonicalKey(a) == PhoneCastSpeakerState.canonicalKey(b))
+
+        /**
+         * Keeps speakers with an in-flight add/remove settlement visually anchored in their
+         * pre-settled section so GMS/MR2 optimistic membership bounces never yank rows back and
+         * forth between PLAYING NOW and ADD SPEAKERS.
+         */
+        internal fun stabilizeDisplaySnapshot(
+            raw: PhoneCastSpeakerState.Snapshot,
+            override: PhoneCastSpeakerCoordinator.PendingVisualOverride,
+            cachedActive: Map<String, PhoneCastSpeakerState.ActiveSpeaker>,
+            cachedAvailable: Map<String, PhoneCastSpeakerState.AvailableSpeaker>,
+            previousActiveOrder: List<String> = emptyList()
+        ): PhoneCastSpeakerState.Snapshot {
+            if (override.holdInAvailableIds.isEmpty() && override.holdInActiveIds.isEmpty()) {
+                return raw
+            }
+
+            val active = raw.activeSpeakers.toMutableList()
+            val addable = raw.addableSpeakers.toMutableList()
+
+            if (override.holdInAvailableIds.isNotEmpty()) {
+                val heldFromActive = active.filter { sp ->
+                    override.holdInAvailableIds.any { matchesRouteId(sp.id, it) }
+                }
+                // Never strip activeSpeakers down to empty; only hold optimistically added rows out
+                // of activeSpeakers while at least one other active speaker remains visible.
+                val removableFromActive = if (active.size > heldFromActive.size) heldFromActive else emptyList()
+                if (removableFromActive.isNotEmpty()) {
+                    active.removeAll { sp -> removableFromActive.any { it.id == sp.id } }
+                }
+                var addableModified = false
+                override.holdInAvailableIds.forEach { heldId ->
+                    val stillShownActive = active.any { matchesRouteId(it.id, heldId) }
+                    if (!stillShownActive && addable.none { matchesRouteId(it.id, heldId) }) {
+                        val moved = removableFromActive.firstOrNull { matchesRouteId(it.id, heldId) }
+                        val restored = cachedAvailable[heldId]
+                            ?: cachedAvailable.values.firstOrNull { matchesRouteId(it.id, heldId) }
+                            ?: moved?.let {
+                                PhoneCastSpeakerState.AvailableSpeaker(
+                                    id = it.id,
+                                    name = it.name,
+                                    kind = it.kind,
+                                    canAddToGroup = true,
+                                    subtitle = null,
+                                    aliases = it.aliases
+                                )
+                            }
+                        if (restored != null) {
+                            addable.add(restored)
+                            addableModified = true
+                        }
+                    }
+                }
+                if (addableModified) {
+                    addable.sortWith(
+                        compareBy<PhoneCastSpeakerState.AvailableSpeaker>(
+                            { it.name.lowercase(Locale.ROOT) },
+                            { it.id }
+                        )
+                    )
+                }
+            }
+
+            if (override.holdInActiveIds.isNotEmpty()) {
+                fun previousIndexOf(routeId: String): Int {
+                    val idx = previousActiveOrder.indexOfFirst { matchesRouteId(it, routeId) }
+                    return if (idx >= 0) idx else Int.MAX_VALUE
+                }
+                val toRestore = override.holdInActiveIds
+                    .filter { heldId -> active.none { matchesRouteId(it.id, heldId) } }
+                    .mapNotNull { heldId ->
+                        val restored = cachedActive[heldId]
+                            ?: cachedActive.values.firstOrNull { matchesRouteId(it.id, heldId) }
+                        restored?.let { previousIndexOf(it.id) to it }
+                    }
+                    .sortedBy { it.first }
+
+                var restoredAnyActive = false
+                for ((prevIdx, restored) in toRestore) {
+                    if (prevIdx == Int.MAX_VALUE) {
+                        active.add(restored)
+                    } else {
+                        val insertIdx = active.indexOfFirst { existing -> previousIndexOf(existing.id) > prevIdx }
+                        if (insertIdx >= 0) {
+                            active.add(insertIdx, restored)
+                        } else {
+                            active.add(prevIdx.coerceAtMost(active.size), restored)
+                        }
+                    }
+                    restoredAnyActive = true
+                }
+                override.holdInActiveIds.forEach { heldId ->
+                    addable.removeAll { matchesRouteId(it.id, heldId) }
+                }
+                if (restoredAnyActive) {
+                    for (i in active.indices) {
+                        val sp = active[i]
+                        if (!sp.canDeselect && sp.migrationTargetRouteId == null) {
+                            val prev = cachedActive[sp.id]
+                                ?: cachedActive.values.firstOrNull { matchesRouteId(it.id, sp.id) }
+                            if (prev?.migrationTargetRouteId != null && prev.migrationTargetName != null) {
+                                active[i] = sp.copy(
+                                    migrationTargetRouteId = prev.migrationTargetRouteId,
+                                    migrationTargetName = prev.migrationTargetName,
+                                    migrationTargetAliases = prev.migrationTargetAliases,
+                                    migrationSurvivorIds = prev.migrationSurvivorIds
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            return raw.copy(
+                activeSpeakers = active,
+                addableSpeakers = addable
+            )
+        }
     }
 }

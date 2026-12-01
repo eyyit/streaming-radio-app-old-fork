@@ -15,6 +15,7 @@ internal object PhoneCastSpeakerState {
         val subtitle: String? = null,
         val aliases: Set<String> = emptySet(),
         val isAggregateOrGroupRoute: Boolean = false,
+        val isDynamicGroupRoute: Boolean = false,
         val isSelectedRoute: Boolean = false,
         val hasWritableVolume: Boolean = false,
         val isVerifiedCastRoute: Boolean = true
@@ -425,6 +426,8 @@ internal object PhoneCastSpeakerState {
         }
 
         for (route in discoveredAx) {
+            // Never surface ephemeral active Cast dynamic group routes (`...-groupRoute`) in Switch list.
+            if (route.isDynamicGroupRoute || route.id.endsWith("-groupRoute")) continue
             val key = canonicalKey(route.id)
             if (key in seenAvailableKeys) continue
             seenAvailableKeys.add(key)

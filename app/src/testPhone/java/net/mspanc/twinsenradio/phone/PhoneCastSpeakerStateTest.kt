@@ -511,6 +511,39 @@ class PhoneCastSpeakerStateTest {
             "Standalone AndroidX fallback without MR2 selectedRoutes must keep isIndividualMembershipKnown=false",
             axFallbackSnap.isIndividualMembershipKnown
         )
+
+        // Ephemeral dynamic Cast group routes (`-groupRoute` or isDynamicGroupRoute=true) must NEVER
+        // flash into SWITCH DEVICE OR GROUP, while real saved speaker groups remain switchable!
+        val dynGroupSnap = PhoneCastSpeakerState.build(
+            selectedMr2 = listOf(
+                PhoneCastSpeakerState.RouteRecord(id = eastId, name = "East Speaker", kind = PhoneCastSpeakerState.SpeakerKind.SPEAKER),
+                PhoneCastSpeakerState.RouteRecord(id = kidsId, name = "Kids Speaker", kind = PhoneCastSpeakerState.SpeakerKind.SPEAKER)
+            ),
+            deselectableIds = setOf(kidsId),
+            selectableMr2 = emptyList(),
+            discoveredAx = listOf(
+                PhoneCastSpeakerState.RouteRecord(
+                    id = "com.google.android.gms/.cast.media.CastMediaRouteProviderService:07417940-groupRoute",
+                    name = "East Speaker + 1",
+                    kind = PhoneCastSpeakerState.SpeakerKind.GROUP,
+                    isAggregateOrGroupRoute = true,
+                    isDynamicGroupRoute = true,
+                    isSelectedRoute = false
+                ),
+                PhoneCastSpeakerState.RouteRecord(
+                    id = "com.google.android.gms/.cast.media.CastMediaRouteProviderService:saved-all-speakers",
+                    name = "All Speakers",
+                    kind = PhoneCastSpeakerState.SpeakerKind.GROUP,
+                    isAggregateOrGroupRoute = true,
+                    isDynamicGroupRoute = false,
+                    isSelectedRoute = false
+                )
+            ),
+            selectedAxId = null,
+            fallbackActiveName = "East Speaker + 1",
+            fallbackActiveId = "dyn"
+        )
+        assertEquals(listOf("All Speakers"), dynGroupSnap.switchableSpeakers.map { it.name })
     }
 
     @Test

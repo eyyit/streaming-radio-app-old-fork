@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** Bounded in-memory diagnostic ring buffer + process logcat exporter. */
 internal object PhoneDiagnosticLog {
-    private const val MAX_EVENTS = 200
+    private const val MAX_EVENTS = 300
     private const val MAX_EVENT_CHARS = 2048
     internal const val MAX_LOGCAT_LINES = 400
     internal const val MAX_LOGCAT_BYTES = 256 * 1024
@@ -37,7 +37,7 @@ internal object PhoneDiagnosticLog {
 
     private val identitySalt = UUID.randomUUID().toString()
     private val receiverFields = Regex(
-        "(?i)\\b(device|friendlyName|deviceId|id|selectRoute|deselectRoute|switchTo|migrateTo|route|controller|target)=([^\\r\\n]*?)(?=\\s+[A-Za-z][A-Za-z0-9]*=|[\\r\\n]|$)"
+        "(?i)\\b(device|friendlyName|deviceId|id|selectRoute|deselectRoute|switchTo|migrateTo|route|controller|oldController|newController|stoppedController|axSelected|opRoute|target)=([^\\r\\n]*?)(?=\\s+[A-Za-z][A-Za-z0-9]*=|[\\r\\n]|$)"
     )
     private val receiverTokens = Regex("\\[receiver:[0-9a-f]{64}]")
 
@@ -47,9 +47,21 @@ internal object PhoneDiagnosticLog {
         return "[receiver:" + digest.joinToString("") { "%02x".format(it) } + "]"
     }
 
+    /** Returns a consistent per-session salted token for a raw device/route/controller ID. */
+    internal fun redactIdentity(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isEmpty() || trimmed == "null" || trimmed == "none") return trimmed.ifEmpty { "null" }
+        if (receiverTokens.matches(trimmed)) return trimmed
+        return receiverToken(trimmed)
+    }
+
+    /** Formats a list of raw route/device IDs as individually redacted tokens (`[[receiver-1],[receiver-4]]`). */
+    internal fun redactIdList(ids: Collection<String>): String =
+        ids.joinToString(prefix = "[", postfix = "]", separator = ",") { redactIdentity(it) }
+
     private fun sanitize(value: String): String = receiverFields.replace(DiagnosticUrls.text(value)) {
         val identity = it.groupValues[2].trim()
-        val safe = if (identity.isEmpty() || identity == "null" || receiverTokens.matches(identity)) {
+        val safe = if (identity.isEmpty() || identity == "null" || identity == "none" || receiverTokens.matches(identity)) {
             identity
         } else {
             receiverToken(identity)
@@ -95,7 +107,7 @@ internal object PhoneDiagnosticLog {
             sb.appendLine("CastState: ${castCtx.castState}")
             sb.appendLine(
                 "CurrentCastSession: connected=${session?.isConnected} " +
-                    "device=$receiverName id=$receiverId " +
+                    "device=${redactIdentity(receiverName)} id=${redactIdentity(receiverId)} " +
                     "hasClient=${session?.remoteMediaClient != null}"
             )
         }.onFailure {
