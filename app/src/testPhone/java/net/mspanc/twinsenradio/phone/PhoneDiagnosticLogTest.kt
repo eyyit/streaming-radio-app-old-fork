@@ -51,6 +51,21 @@ class PhoneDiagnosticLogTest {
         assertEquals("device=[receiver-1]", nextReport.text("device=Bedroom Speaker"))
     }
 
+    @Test fun redactsSpeakerRouteAndControllerIdentifiersOnIngestion() {
+        PhoneDiagnosticLog.record(
+            "CastSpeakers",
+            "selectRoute=com.google.android.gms/.cast:east-secret deselectRoute=com.google.android.gms/.cast:kids-secret switchTo=ax:tv-secret controller=ctrl-secret"
+        )
+        val events = PhoneDiagnosticLog.snapshotEvents().joinToString("\n")
+        listOf("east-secret", "kids-secret", "tv-secret", "ctrl-secret").forEach {
+            assertFalse("Raw identifier $it must be redacted", events.contains(it))
+        }
+        assertTrue(events.contains("selectRoute=[receiver:"))
+        assertTrue(events.contains("deselectRoute=[receiver:"))
+        assertTrue(events.contains("switchTo=[receiver:"))
+        assertTrue(events.contains("controller=[receiver:"))
+    }
+
     @Test fun ringAndIndividualEventsAreBounded() {
         repeat(205) { PhoneDiagnosticLog.record("Cast", "event=$it " + "x".repeat(3000)) }
         val events = PhoneDiagnosticLog.snapshotEvents()

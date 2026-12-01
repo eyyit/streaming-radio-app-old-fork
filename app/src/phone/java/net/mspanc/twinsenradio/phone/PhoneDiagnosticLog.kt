@@ -37,7 +37,7 @@ internal object PhoneDiagnosticLog {
 
     private val identitySalt = UUID.randomUUID().toString()
     private val receiverFields = Regex(
-        "(?i)\\b(device|friendlyName|deviceId|id)=([^\\r\\n]*?)(?=\\s+[A-Za-z][A-Za-z0-9]*=|[\\r\\n]|$)"
+        "(?i)\\b(device|friendlyName|deviceId|id|selectRoute|deselectRoute|switchTo|migrateTo|route|controller|target)=([^\\r\\n]*?)(?=\\s+[A-Za-z][A-Za-z0-9]*=|[\\r\\n]|$)"
     )
     private val receiverTokens = Regex("\\[receiver:[0-9a-f]{64}]")
 

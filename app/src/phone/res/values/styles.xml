@@ -8,4 +8,11 @@
         <item name="colorOnSurfaceVariant">#bdc6d0</item>
         <item name="colorSecondary">?attr/colorPrimary</item>
     </style>
+    <style name="ThemeOverlay.StreamingRadioPhone.CastController" parent="Theme.AppCompat.Dialog">
+        <item name="mediaRouteTheme">@style/ThemeOverlay.StreamingRadioPhone.CastControllerInner</item>
+    </style>
+    <style name="ThemeOverlay.StreamingRadioPhone.CastControllerInner" parent="Theme.MediaRouter">
+        <item name="colorBackgroundFloating">@android:color/transparent</item>
+        <item name="android:colorBackgroundFloating">@android:color/transparent</item>
+    </style>
 </resources>

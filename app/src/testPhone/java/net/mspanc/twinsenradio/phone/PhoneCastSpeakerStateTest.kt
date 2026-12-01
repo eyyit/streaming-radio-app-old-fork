@@ -325,4 +325,228 @@ class PhoneCastSpeakerStateTest {
             PhoneCastSpeakerState.classifyKind(isGroup = false, isTvOrDisplay = false, description = "Nest Audio")
         )
     }
+
+    @Test
+    fun capabilityGatesHostMigrationAndWritableVolumeOnUniqueVerifiedStandaloneRoutes() {
+        val eastId = "com.google.android.gms/.cast.media.CastMediaRoute2ProviderService_Persistent:east1"
+        val kidsId = "com.google.android.gms/.cast.media.CastMediaRoute2ProviderService_Persistent:kids1"
+        val kidsAx = "com.google.android.gms/.cast.media.CastMediaRouteProviderService:kids1"
+        val groupAx = "com.google.android.gms/.cast.media.CastMediaRouteProviderService:dyn-group"
+
+        val snap = PhoneCastSpeakerState.build(
+            selectedMr2 = listOf(
+                PhoneCastSpeakerState.RouteRecord(id = eastId, name = "East Speaker", kind = PhoneCastSpeakerState.SpeakerKind.SPEAKER),
+                PhoneCastSpeakerState.RouteRecord(id = kidsId, name = "Kids Speaker", kind = PhoneCastSpeakerState.SpeakerKind.SPEAKER)
+            ),
+            deselectableIds = setOf(kidsId),
+            selectableMr2 = emptyList(),
+            discoveredAx = listOf(
+                PhoneCastSpeakerState.RouteRecord(
+                    id = groupAx,
+                    name = "East Speaker + 1",
+                    kind = PhoneCastSpeakerState.SpeakerKind.GROUP,
+                    isAggregateOrGroupRoute = true,
+                    isSelectedRoute = true
+                ),
+                PhoneCastSpeakerState.RouteRecord(
+                    id = kidsAx,
+                    name = "Kids Speaker",
+                    kind = PhoneCastSpeakerState.SpeakerKind.SPEAKER,
+                    volume = 24,
+                    volumeMax = 50,
+                    hasWritableVolume = true
+                )
+            ),
+            selectedAxId = groupAx,
+            fallbackActiveName = "East Speaker + 1",
+            fallbackActiveId = "dyn-group"
+        )
+
+        assertTrue(snap.isIndividualMembershipKnown)
+        val east = snap.activeSpeakers[0]
+        val kids = snap.activeSpeakers[1]
+        assertFalse(east.canDeselect)
+        assertEquals(kidsAx, east.migrationTargetRouteId)
+        assertEquals("Kids Speaker", east.migrationTargetName)
+        assertNull("East has no writable AX route in fixture", east.writableAxRouteId)
+        assertEquals(kidsAx, kids.writableAxRouteId)
+        assertEquals(50, kids.writableVolumeMax)
+
+        // When Kids has NO standalone AX route (only aggregate route present), host migration stays disabled!
+        val lockedSnap = PhoneCastSpeakerState.build(
+            selectedMr2 = listOf(
+                PhoneCastSpeakerState.RouteRecord(id = eastId, name = "East Speaker", kind = PhoneCastSpeakerState.SpeakerKind.SPEAKER),
+                PhoneCastSpeakerState.RouteRecord(id = kidsId, name = "Kids Speaker", kind = PhoneCastSpeakerState.SpeakerKind.SPEAKER)
+            ),
+            deselectableIds = setOf(kidsId),
+            selectableMr2 = emptyList(),
+            discoveredAx = listOf(
+                PhoneCastSpeakerState.RouteRecord(
+                    id = groupAx,
+                    name = "East Speaker + 1",
+                    kind = PhoneCastSpeakerState.SpeakerKind.GROUP,
+                    isAggregateOrGroupRoute = true,
+                    isSelectedRoute = true
+                )
+            ),
+            selectedAxId = groupAx,
+            fallbackActiveName = "East Speaker + 1",
+            fallbackActiveId = "dyn-group"
+        )
+        assertNull(lockedSnap.activeSpeakers[0].migrationTargetRouteId)
+
+        // Static group fallback must NOT claim individual membership is known!
+        val staticGroupSnap = PhoneCastSpeakerState.build(
+            selectedMr2 = emptyList(),
+            deselectableIds = emptySet(),
+            selectableMr2 = emptyList(),
+            discoveredAx = listOf(
+                PhoneCastSpeakerState.RouteRecord(
+                    id = "ax:all-speakers",
+                    name = "All Speakers",
+                    kind = PhoneCastSpeakerState.SpeakerKind.GROUP,
+                    isAggregateOrGroupRoute = true,
+                    isSelectedRoute = true
+                )
+            ),
+            selectedAxId = "ax:all-speakers",
+            fallbackActiveName = "All Speakers",
+            fallbackActiveId = "all-speakers"
+        )
+        assertFalse(staticGroupSnap.isIndividualMembershipKnown)
+
+        // Non-empty MR2 selection containing a GROUP/aggregate record must NOT claim individual membership is known!
+        val mr2GroupSnap = PhoneCastSpeakerState.build(
+            selectedMr2 = listOf(
+                PhoneCastSpeakerState.RouteRecord(
+                    id = "com.google.android.gms/.cast.media.CastMediaRoute2ProviderService_Persistent:grp-1",
+                    name = "Downstairs Group",
+                    kind = PhoneCastSpeakerState.SpeakerKind.GROUP,
+                    isAggregateOrGroupRoute = true
+                )
+            ),
+            deselectableIds = emptySet(),
+            selectableMr2 = emptyList(),
+            discoveredAx = emptyList(),
+            selectedAxId = null,
+            fallbackActiveName = "Downstairs Group",
+            fallbackActiveId = "grp-1"
+        )
+        assertFalse(mr2GroupSnap.isIndividualMembershipKnown)
+
+        // Same-suffix different-provider route must NEVER be laundered into verified migration/volume aliases!
+        val differentProviderSnap = PhoneCastSpeakerState.build(
+            selectedMr2 = listOf(
+                PhoneCastSpeakerState.RouteRecord(id = eastId, name = "East Speaker", kind = PhoneCastSpeakerState.SpeakerKind.SPEAKER),
+                PhoneCastSpeakerState.RouteRecord(id = kidsId, name = "Kids Speaker", kind = PhoneCastSpeakerState.SpeakerKind.SPEAKER)
+            ),
+            deselectableIds = setOf(kidsId),
+            selectableMr2 = emptyList(),
+            discoveredAx = listOf(
+                PhoneCastSpeakerState.RouteRecord(
+                    id = "com.vendor.miracast/provider:kids1",
+                    name = "Kids Speaker",
+                    kind = PhoneCastSpeakerState.SpeakerKind.SPEAKER,
+                    volume = 22,
+                    volumeMax = 50,
+                    hasWritableVolume = true,
+                    isVerifiedCastRoute = true
+                )
+            ),
+            selectedAxId = groupAx,
+            fallbackActiveName = "East + 1",
+            fallbackActiveId = "dyn-grp"
+        )
+        assertNull("Different-provider same-suffix route must never unlock host migration", differentProviderSnap.activeSpeakers[0].migrationTargetRouteId)
+        assertNull("Different-provider same-suffix route must never enable writable volume", differentProviderSnap.activeSpeakers[1].writableAxRouteId)
+
+        // Symmetric routeMatchesAliases matches raw Cast device ID against qualified GMS ID in both directions,
+        // while rejecting non-GMS provider suffixes.
+        assertTrue(
+            PhoneCastSpeakerState.routeMatchesAliases(
+                routeId = "kids1",
+                routeAliases = setOf("kids1"),
+                targetAliases = setOf(kidsAx)
+            )
+        )
+        assertTrue(
+            PhoneCastSpeakerState.routeMatchesAliases(
+                routeId = kidsAx,
+                routeAliases = setOf(kidsAx),
+                targetAliases = setOf("kids1")
+            )
+        )
+        assertFalse(
+            PhoneCastSpeakerState.routeMatchesAliases(
+                routeId = "kids1",
+                routeAliases = setOf("kids1"),
+                targetAliases = setOf("com.vendor.miracast/provider:kids1")
+            )
+        )
+
+        // Temporarily unavailable MR2 membership with a standalone verified AndroidX fallback
+        // must NEVER claim individual multi-speaker membership is completely known!
+        val axFallbackSnap = PhoneCastSpeakerState.build(
+            selectedMr2 = emptyList(),
+            deselectableIds = emptySet(),
+            selectableMr2 = emptyList(),
+            discoveredAx = listOf(
+                PhoneCastSpeakerState.RouteRecord(
+                    id = kidsAx,
+                    name = "Kids Speaker",
+                    kind = PhoneCastSpeakerState.SpeakerKind.SPEAKER,
+                    volume = 24,
+                    volumeMax = 50,
+                    hasWritableVolume = true,
+                    isVerifiedCastRoute = true,
+                    isSelectedRoute = true
+                )
+            ),
+            selectedAxId = kidsAx,
+            fallbackActiveName = "Kids Speaker",
+            fallbackActiveId = "kids1"
+        )
+        assertEquals(1, axFallbackSnap.activeSpeakers.size)
+        assertFalse(
+            "Standalone AndroidX fallback without MR2 selectedRoutes must keep isIndividualMembershipKnown=false",
+            axFallbackSnap.isIndividualMembershipKnown
+        )
+    }
+
+    @Test
+    fun handoffToLocalPlayerRecoversSameStationWhenIdleOrEnded() {
+        val stationA = Station(id = "station-a", name = "Station A", genre = "Jazz", stream = "https://radio.test/a.mp3")
+        val sameItem = MediaItem.Builder().setMediaId(Station.contextualMediaId(stationA.mediaId, RadioService.NODE_ALL)).build()
+
+        // Same station in STATE_IDLE even when playWhenReady is already true -> must call prepare() + play() without setMediaItem!
+        val idlePlayer = mock(Player::class.java)
+        `when`(idlePlayer.currentMediaItem).thenReturn(sameItem)
+        `when`(idlePlayer.playbackState).thenReturn(Player.STATE_IDLE)
+        `when`(idlePlayer.playWhenReady).thenReturn(true)
+        assertTrue(PhoneCastRouting.handoffToLocalPlayer(stationA, idlePlayer, RadioService.NODE_ALL, {}, {}))
+        verify(idlePlayer, never()).setMediaItem(org.mockito.ArgumentMatchers.any(MediaItem::class.java))
+        verify(idlePlayer).prepare()
+        verify(idlePlayer).play()
+
+        // Same station in STATE_ENDED with seek command available -> seekToDefaultPosition() + prepare() + play().
+        val endedSeekable = mock(Player::class.java)
+        `when`(endedSeekable.currentMediaItem).thenReturn(sameItem)
+        `when`(endedSeekable.playbackState).thenReturn(Player.STATE_ENDED)
+        `when`(endedSeekable.isCommandAvailable(Player.COMMAND_SEEK_TO_DEFAULT_POSITION)).thenReturn(true)
+        assertTrue(PhoneCastRouting.handoffToLocalPlayer(stationA, endedSeekable, RadioService.NODE_ALL, {}, {}))
+        verify(endedSeekable, never()).setMediaItem(org.mockito.ArgumentMatchers.any(MediaItem::class.java))
+        verify(endedSeekable).seekToDefaultPosition()
+        verify(endedSeekable).prepare()
+        verify(endedSeekable).play()
+
+        // Same station in STATE_ENDED without seek command -> reloads MediaItem + prepare() + play().
+        val endedReload = mock(Player::class.java)
+        `when`(endedReload.currentMediaItem).thenReturn(sameItem)
+        `when`(endedReload.playbackState).thenReturn(Player.STATE_ENDED)
+        `when`(endedReload.isCommandAvailable(Player.COMMAND_SEEK_TO_DEFAULT_POSITION)).thenReturn(false)
+        assertTrue(PhoneCastRouting.handoffToLocalPlayer(stationA, endedReload, RadioService.NODE_ALL, {}, {}))
+        verify(endedReload).setMediaItem(org.mockito.ArgumentMatchers.any(MediaItem::class.java))
+        verify(endedReload).prepare()
+        verify(endedReload).play()
+    }
 }

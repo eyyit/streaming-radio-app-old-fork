@@ -75,7 +75,8 @@ import java.util.IdentityHashMap
                 scheduledTasks.add(entry)
                 val cancel: () -> Unit = { scheduledTasks.remove(entry) }
                 cancel
-            }
+            },
+            stationById = { id -> activeStation?.takeIf { it.id == id } }
         ).also { controller ->
             val field = PhoneCastController::class.java.getDeclaredField("castContext\$delegate")
             field.isAccessible = true
