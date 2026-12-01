@@ -1,8 +1,8 @@
 {
   "formatVersion": 1,
   "project": "Twinsen Radio independent source candidate",
-  "gitHead": "6a9a00ca72879ebd4498fb7c8a7484c487e8e44b",
-  "workingTree": "clean",
+  "gitHead": "edde312bf908129b87ef5b24dd4347a0ea0052e3",
+  "workingTree": "dirty",
   "hashAlgorithm": "SHA-256",
   "selfHashExcluded": true,
   "manifestFilesExcludedFromIncludedFiles": [
@@ -897,8 +897,8 @@
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastController.kt",
-      "size": 61124,
-      "sha256": "bb4f7a0a3db0755a5ef24d8744fcd99fd8f66d77001287d6ac58cce897facf22"
+      "size": 84000,
+      "sha256": "429351a396b588869863da12c97d7a7de642c119d409880f0679fa822845a408"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastHandoffLease.kt",
@@ -932,18 +932,23 @@
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastReceiverDialog.kt",
-      "size": 48675,
-      "sha256": "0ed874acfe8e741b9198045b5d39c3c13db738e64c0bd20f66f9a47bc9947969"
+      "size": 99392,
+      "sha256": "f9e9b54ee50ab51f36edaf3f78d7a3fcec0d6c5518ba725c203c647815040ed8"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastRouting.kt",
-      "size": 14349,
-      "sha256": "9145fc092fce5d042425144d246fb16babde5b8e75d505d1d631edb6267c0a55"
+      "size": 38098,
+      "sha256": "c2044c85126b06678a9908999ed34074b758fc4f0b549c63b0cb3ecde42ee8c3"
+    },
+    {
+      "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastSpeakerCoordinator.kt",
+      "size": 35295,
+      "sha256": "9a0aa555794a3efea65c22bbabc4aff5940eadea6a84ebaf430f82f561eac9d4"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastSpeakerState.kt",
-      "size": 7776,
-      "sha256": "a264b32f1009ec583d0a23eaac6621a04992577519cbdcd86f808d9b82bda637"
+      "size": 19514,
+      "sha256": "deb5379e19dc0778be39228059b7210ba1a66830d35aa3864b8211c79dd485fc"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneCastUi.kt",
@@ -952,8 +957,8 @@
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneDiagnosticLog.kt",
-      "size": 9509,
-      "sha256": "eeaeef29bb6922ce379604a196b023d0b3e341776170edf8458c3d3d3e0db277"
+      "size": 9578,
+      "sha256": "6f217e00c56934b13984c58de9ecfa9f9e70873001491e098fb073b3bf6136e1"
     },
     {
       "path": "app/src/phone/java/net/mspanc/twinsenradio/phone/PhoneGradientLoadingView.kt",
@@ -1132,13 +1137,13 @@
     },
     {
       "path": "app/src/phone/res/values/strings.xml",
-      "size": 1439,
-      "sha256": "ce938e13fc7756925e288105acee5b198683ae99b33241c8f798ce7b41c260b4"
+      "size": 6175,
+      "sha256": "8ac43e1d57876fb9a0ee7617d9dcece12af34fe2a1d48e19b92fe9e2e1b93847"
     },
     {
       "path": "app/src/phone/res/values/styles.xml",
-      "size": 531,
-      "sha256": "82cb211b8de32668f10db91ee3b564384f17bb26db10c778679a6d12d783270c"
+      "size": 1025,
+      "sha256": "e64ac62222be837f50d87ec0ed7b02b8d53125c684b29bec3c61988a9f71e024"
     },
     {
       "path": "app/src/phone/res/values/themes.xml",
@@ -1547,8 +1552,8 @@
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneCastControllerTestShared.kt",
-      "size": 14391,
-      "sha256": "34fc7a74d279b2ead28a416c770c6f8e9c05f6a43898107746878af7eba05623"
+      "size": 14466,
+      "sha256": "e9300aad9824f8bdbcd5b00b7364670fca1282c822f2b163438b6a116168d628"
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneCastHandoffLeaseTest.kt",
@@ -1557,8 +1562,8 @@
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneCastLegacyRouteVolumeTest.kt",
-      "size": 11591,
-      "sha256": "366451d6a4524b894c1f506aa373c6d7964a889d0237fa05262d87edddfe9edf"
+      "size": 37952,
+      "sha256": "0ef93ecca546bbaf24a10df3b159a63b4832ae834bf4af844080ed7c9cb14c9d"
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneCastMediaKeyServiceTest.kt",
@@ -1587,18 +1592,23 @@
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneCastResilienceTest.kt",
-      "size": 37162,
-      "sha256": "c1992bfcd6ff567ab98ba106dcd91e66fd7c15aefa7c7cdbefc24fb28b7af05e"
+      "size": 72501,
+      "sha256": "1c2c0386a47010ec3d3dcb597648fd51f05379b6c866eb491e0d9cd797512a0c"
+    },
+    {
+      "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneCastSpeakerCoordinatorTest.kt",
+      "size": 25739,
+      "sha256": "d6ba80d80cb8c6cffca99c0d47298f814f08b4bb2ec12e3ff0785c6f4209668a"
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneCastSpeakerStateTest.kt",
-      "size": 13871,
-      "sha256": "75c8f81ac62c57b90731cb48e3abddb0fd2bc97fa2ab56769642dcdac05e3487"
+      "size": 25095,
+      "sha256": "b2cf82fcddc7f9e80ff943e775c573ad300a7dc884d2b04e404badeb942085ca"
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneDiagnosticLogTest.kt",
-      "size": 5775,
-      "sha256": "5130b1d9fa32797b53728754f791322bbb38b03837dde3d9eb9a5cb422889163"
+      "size": 6594,
+      "sha256": "195c936581166bf230c65663a503a597dd06c801e69de8ee7143db2bfb1fc629"
     },
     {
       "path": "app/src/testPhone/java/net/mspanc/twinsenradio/phone/PhoneExpandedPlayerTest.kt",
@@ -1718,7 +1728,7 @@
     {
       "path": "gradle.properties",
       "size": 295,
-      "sha256": "d9da6aefbde22e87f8a4118673aead0681c337756b9b8a27efe31274f3c23e86"
+      "sha256": "444fbcce475102f92fa48f77b53a651a2610071fc0dfce451492afb1fe379498"
     },
     {
       "path": "gradle/wrapper/gradle-wrapper.jar",
@@ -1937,6 +1947,7 @@
     }
   ],
   "warnings": [
+    "Working tree is dirty; Git HEAD does not identify the exported file contents.",
     "Local or emulator endpoint appears in tools/aaos-fixture-server.cjs.",
     "Reviewed reserved-domain rejection fixture in app/src/test/java/net/mspanc/twinsenradio/data/PlaylistLibraryTest.kt:69",
     "Reviewed reserved-domain rejection fixture in app/src/test/java/net/mspanc/twinsenradio/data/PlaylistNamesTest.kt:62",
