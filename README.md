@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **Archived Legacy Repository**: This legacy GPLv3 fork has been retired and replaced by an independent, clean-room Apache-2.0 rewrite at https://github.com/eyyit/streaming-radio-app.
+
 *Modified for Streaming Radio by Impostor Labs.*
 
 # Streaming Radio
